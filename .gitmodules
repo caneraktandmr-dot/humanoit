@@ -7,3 +7,6 @@
 [submodule "integrations/avatar-forcing"]
 	path = integrations/avatar-forcing
 	url = https://github.com/TaekyungKi/AvatarForcing.git
+[submodule "integrations/tela"]
+	path = integrations/tela
+	url = https://github.com/sfumato-ai/tela.git
