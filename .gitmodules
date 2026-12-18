@@ -1,0 +1,3 @@
+[submodule "integrations/gnm"]
+	path = integrations/gnm
+	url = https://github.com/caneraktandmr-dot/GNM.git
