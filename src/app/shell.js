@@ -62,7 +62,8 @@ export function shell(ctx){
     }
   })
   const presetTitle=div('rail-title pg-panel-chrome',h('h2','',icon('Library'),'Presets'),
-    div('library-actions',tool('Plus','Save as preset',()=>ctx.save(true),'new-preset')))
+    div('library-actions',button('Randomize',()=>ctx.randomize(),'Shuffle','secondary small randomize-preset'),
+      tool('Plus','Save as preset',()=>ctx.save(true),'new-preset')))
   presetPane.prepend(presetTitle)
   // Browsing presets leaves the current preview and tool bindings intact.
   let browsing=false

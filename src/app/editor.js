@@ -30,7 +30,9 @@ import {overlay} from './overlay.js'
 import {startPrecision} from './precision-panel.js'
 import {rangeDialog} from './range-report.js'
 import {shell,pages,libraryOverlay} from './shell.js'
-import {project} from './models.js'
+import {allPresets} from '../head/catalog.js'
+import {randomizeState} from './randomize.js'
+import {project,presetsFor} from './models.js'
 import {normalizeProject,lastSavedProject,rememberSavedProject,legacyDraft,listProjects,saveProject,saveOutfit,removeProject,saveAsset,readProject,labelOf,bundle,projectFilename} from './storage.js'
 import {bindRuntime,engineFor,stateFor} from './runtime.js'
 import {editorSession} from '../automation/session.js'
@@ -378,6 +380,29 @@ const ctx={
         await ctx.setup(last.s,{fit:false,origin:last.origin,restore:true})
         throw e
       }
+    })
+  },
+  randomize(){
+    if(ctx.loading)return
+    if(isRigged(ctx.s))return ctx.notify(lockMessage)
+    return ctx.task('Randomizing character…',async()=>{
+      const engine=ctx.s.engine,choices=presetsFor(engine)
+      const base=choices[Math.floor(Math.random()*choices.length)]
+      const s=stateFor(base,engine,ctx.library,ctx.s)
+      s.ranges={...ctx.s.ranges}
+      if(ctx.s.camera)s.camera=structuredClone(ctx.s.camera)
+      s.look.shade=ctx.s.look.shade
+      const faceIds=engine==='epic'?Object.keys({...allPresets,...ctx.body?.head?.nativePresets}):[]
+      const next=randomizeState(s,{
+        faceIds,
+        eyePresets:engine==='epic'?eyePresets:[],
+        poses:Object.keys(ctx.body?.poses??{}).filter(id=>id!=='sitting'),
+        controls:ctx.body?.controls??[]
+      })
+      if(!await ctx.replace(next,{newProject:true}))return false
+      ctx.drawer(null)
+      ctx.notify('Random character created')
+      return true
     })
   },
   async loadCard(id,saved){
