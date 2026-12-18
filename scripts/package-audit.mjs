@@ -131,7 +131,13 @@ function regular(path){
   return readFileSync(path)
 }
 const checkout=existsSync('.git')
-const source=checkout?git('ls-files','-co','--exclude-standard','-z').filter(p=>lstatSync(p,{throwIfNoEntry:false})):walk('.')
+// Submodules are gitlinks: Git lists them as directory paths, and their own
+// files are audited in their repositories, not here.
+const gitlinks=checkout?new Set(git('ls-files','--stage','-z')
+  .filter(row=>row.startsWith('160000 '))
+  .map(row=>row.slice(row.indexOf('\t')+1))):new Set()
+const source=checkout?git('ls-files','-co','--exclude-standard','-z')
+  .filter(p=>!gitlinks.has(p)&&lstatSync(p,{throwIfNoEntry:false})):walk('.')
 // A tracked file can reappear despite a private path in the repository's
 // ignore rules. Keep the release check independent of personal Git settings.
 const trackedIgnored=checkout?new Set(git('ls-files','-ci','--exclude-per-directory=.gitignore','-z')):new Set()
