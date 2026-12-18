@@ -17,6 +17,7 @@ import {hairService} from '../services/hair-studio.mjs'
 import {lipService} from '../services/lips.mjs'
 import {voiceService} from '../services/speech.mjs'
 import {clothService} from '../services/cloth-bake.mjs'
+import {telaService} from '../services/tela.mjs'
 
 function origins(){
   const allowed=[5850,5848,5872].flatMap(port=>['http://127.0.0.1:'+port,'http://localhost:'+port])
@@ -65,7 +66,7 @@ export function companionServer({origins:allowed=origins(),port=5868}={}){
     if(typeof prefix==='function')handlers.push({prefix:'',handler:prefix})
     else handlers.push({prefix,handler})
   }}
-  for(const service of [apiKeys,hairService,lipService,voiceService,clothService])
+  for(const service of [apiKeys,hairService,lipService,voiceService,clothService,telaService])
     service.configureServer({middlewares,httpServer:server})
   const packages=packageHandler(companionPaths())
   function services(req,res){

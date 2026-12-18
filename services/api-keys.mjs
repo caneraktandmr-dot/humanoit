@@ -10,9 +10,9 @@ function dataDir(){
   return join(process.env.XDG_CONFIG_HOME||join(homedir(),'.config'),'humanoit')
 }
 // Missing switches preserve the behavior of existing installations.
-const switches=['geminiEnabled','geminiHair','geminiLips','tripoEnabled','tripoSingle','tripoMulti']
+const switches=['geminiEnabled','geminiHair','geminiLips','tripoEnabled','tripoSingle','tripoMulti','telaEnabled']
 const valid=data=>data&&typeof data==='object'&&!Array.isArray(data)&&Object.entries(data).every(([id,key])=>
-  switches.includes(id)?typeof key==='boolean':['gemini','tripo'].includes(id)&&(key===null||typeof key==='string'&&/^[!-~]{1,1024}$/.test(key)))
+  switches.includes(id)?typeof key==='boolean':['gemini','tripo','tela'].includes(id)&&(key===null||typeof key==='string'&&/^[!-~]{1,1024}$/.test(key)))
 
 // Local, infrequent operations. Read on demand so dev, preview and restarted
 // servers share changes without rebuilding services or resetting paid job IDs.
@@ -30,7 +30,7 @@ export function keyStore(dir=dataDir()){
   }
   function status(){
     const data=read()
-    const result={gemini:!!data.gemini,tripo:!!data.tripo}
+    const result={gemini:!!data.gemini,tripo:!!data.tripo,tela:!!data.tela}
     for(const key of switches)if(typeof data[key]==='boolean')result[key]=data[key]
     return result
   }
@@ -61,7 +61,8 @@ export function providerConfig(server,store=keyStore()){
     FORMA_TRIPO_MODEL:env.FORMA_TRIPO_MODEL,
     get integrations(){return store.status()},
     get GEMINI_API_KEY(){return store.read().gemini},
-    get TRIPO_API_KEY(){return store.read().tripo}
+    get TRIPO_API_KEY(){return store.read().tripo},
+    get TELA_API_KEY(){return store.read().tela}
   }
 }
 

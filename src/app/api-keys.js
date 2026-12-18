@@ -1,6 +1,7 @@
 import {web} from '../platform/host.js'
 import {companionEnabled,ensureCompanion,localFetch} from '../platform/companion.js'
 import {attr,button,div,h,info,span,toggle} from './ui.js'
+import {telaStatus} from './tela-client.js'
 
 async function request(changes){
   const response=await localFetch('keys','/api/humanoit/keys',{
@@ -11,7 +12,7 @@ async function request(changes){
   },{interactive:false})
   if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw Error()
   const status=await response.json()
-  if(typeof status.gemini!=='boolean'||typeof status.tripo!=='boolean')throw Error()
+  if(typeof status.gemini!=='boolean'||typeof status.tripo!=='boolean'||typeof status.tela!=='boolean')throw Error()
   return status
 }
 
@@ -76,8 +77,23 @@ export function integrationPages(changed){
     provider('tripo','Tripo','Tripo',[
       ['tripoSingle','Single-image jobs','Build a 3D hairstyle from one approved image.'],
       ['tripoMulti','Multi-view jobs','Build a 3D hairstyle from a front view and additional angles.']
-    ],'Turning this off pauses job checks. Jobs already submitted may still finish and incur charges.')
+    ],'Turning this off pauses job checks. Jobs already submitted may still finish and incur charges.'),
+    provider('tela','Tela','Tela',[],
+      'Use the local Tela server for image and video generation. Leave the key empty when Tela runs without one.')
   ]
+  // Tela is a local server, so it gets a live check next to its settings.
+  const telaMessage=span('key-status','Not checked')
+  const telaCheck=button('Test Tela connection',async()=>{
+    telaCheck.disabled=true
+    telaMessage.textContent='Checking…'
+    try{
+      const status=await telaStatus()
+      telaMessage.textContent=status.available?
+        (status.enabled?'Tela is running':'Tela is running but turned off'):(status.error||'Tela is not running')
+    }catch(error){telaMessage.textContent=error.message||'Cannot reach Tela'}
+    finally{telaCheck.disabled=false}
+  },'PlugZap','secondary')
+  pages[2].content.append(div('split',telaCheck,telaMessage))
   // Search can select an integration page. Only the connect button may
   // open a pairing dialog, and no request timeout runs during installation.
   async function load(interactive=false){

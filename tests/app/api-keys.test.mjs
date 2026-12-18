@@ -17,7 +17,7 @@ async function fixture(t){
 
 test('API settings keep unchanged keys, survive restart and refuse to overwrite damaged files',async t=>{
   const {dir,file,store}=await fixture(t)
-  assert.deepEqual(store.status(),{gemini:false,tripo:false})
+  assert.deepEqual(store.status(),{gemini:false,tripo:false,tela:false})
   store.save({gemini:'test-gemini',tripo:'test-tripo'})
   const reopened=keyStore(dir)
   assert.deepEqual(reopened.read(),{gemini:'test-gemini',tripo:'test-tripo'})
@@ -53,12 +53,22 @@ test('settings route requires local same-origin writes and returns only booleans
   }
   assert.equal((await post({gemini:'X'.repeat(5000)})).status,413)
   assert.deepEqual(store.read(),{})
-  const status={gemini:true,tripo:true}
+  const status={gemini:true,tripo:true,tela:false}
   assert.deepEqual(await (await post(valid)).json(),status)
   const read=await fetch(url,{headers:{'X-Humanoit':'settings'}})
   assert.equal(read.headers.get('cache-control'),'no-store')
   assert.deepEqual(await read.json(),status)
-  assert.deepEqual(await (await post({gemini:null})).json(),{gemini:false,tripo:true})
+  assert.deepEqual(await (await post({gemini:null})).json(),{gemini:false,tripo:true,tela:false})
+})
+
+test('Tela settings keep an optional key and switch for the local service',async t=>{
+  const {root,dir,store}=await fixture(t)
+  store.save({tela:'test-tela',telaEnabled:false})
+  assert.deepEqual(store.status(),{gemini:false,tripo:false,tela:true,telaEnabled:false})
+  const config=providerConfig({config:{root,mode:'test'}},keyStore(dir))
+  assert.equal(config.TELA_API_KEY,'test-tela')
+  store.save({tela:null,telaEnabled:true})
+  assert.deepEqual(store.status(),{gemini:false,tripo:false,tela:false,telaEnabled:true})
 })
 
 test('live hair and lip services use saved keys, ignore legacy keys and pick up removals',async t=>{
@@ -97,7 +107,7 @@ test('integration switches survive restart, retain keys and block disabled provi
   const hair=createService(config,join(root,'jobs'),rejectCall)
   const lips=createLipService(config,rejectCall)
   store.save({gemini:'example',tripo:'test',geminiEnabled:false,tripoEnabled:false})
-  assert.deepEqual(keyStore(dir).status(),{gemini:true,tripo:true,geminiEnabled:false,tripoEnabled:false})
+  assert.deepEqual(keyStore(dir).status(),{gemini:true,tripo:true,tela:false,geminiEnabled:false,tripoEnabled:false})
   assert.equal(hair.status.concept,false)
   assert.equal(hair.status.shape,false)
   assert.equal(lips.status.available,false)
