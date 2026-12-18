@@ -21,6 +21,8 @@ import {h,div,span,button,tool,choose,toggle,select,row,titleRow,info,slider,sec
 import {allPresets} from '../head/catalog.js'
 import {faceSelect} from './face-select.js'
 import {faceSettings} from './models.js'
+import {vrmExpressions} from './vrm-expressions.js'
+import {startExpressionCapture} from './expression-capture.js'
 const dimensions=['Horizontal','Vertical','Depth']
 const axes=['Pitch','Yaw','Roll']
 // Older studio documents can still contain values outside the UI.
@@ -28,6 +30,48 @@ const scaleControl={id:'scale',label:'Head scale',min:.8,max:1.3,step:.01,defaul
 const faceDelta={id:'detailScale',label:'Global delta',min:0,max:1,step:.01,default:1}
 const labelFor=v=>v.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ')
 const shape=s=>s.head
+
+function cameraCapture(ctx){
+  const status=span('hint','Camera off'),preview=div('camera-preview')
+  let session=null
+  const stop=button('Stop camera',()=>{
+    session?.stop();session=null
+    preview.replaceChildren();start.hidden=false;stop.hidden=true
+  },'Square','link')
+  stop.hidden=true
+  const start=button('Start camera',async()=>{
+    start.disabled=true;status.textContent='Opening camera…'
+    try{
+      session=await startExpressionCapture(ctx,{onStatus:text=>status.textContent=text})
+      preview.append(session.video)
+      start.hidden=true;stop.hidden=false
+    }catch(e){status.textContent=e.message||String(e)}
+    finally{start.disabled=false}
+  },'Camera','secondary fill')
+  return div('camera-capture',titleRow('Camera expression'),
+    info('Move your face in front of the camera to drive the expression controls. Video stays on this computer.'),
+    div('row',start,stop,status),preview)
+}
+
+function vrmPreview(ctx){
+  const list=div('vrm-preset-list')
+  function draw(){
+    const vrm=vrmExpressions(ctx.s.head.expression)
+    const rows=Object.entries(vrm.preset).map(([name,entry])=>{
+      const flags=['overrideBlink','overrideLookAt','overrideMouth']
+        .filter(key=>entry[key]==='block').map(key=>key.slice(8).toLowerCase())
+      return div('vrm-row',span('vrm-name',name),span('vrm-value',Math.round(entry.value*100)+'%'),
+        flags.length?span('vrm-flags',flags.join(' · ')):null)
+    })
+    if(vrm.customCount)rows.push(div('vrm-row',span('vrm-name','custom'),span('vrm-value',vrm.customCount+' özel')))
+    for(const conflict of vrm.conflicts)rows.push(info(conflict.message))
+    list.replaceChildren(...rows)
+  }
+  ctx.watch(draw)
+  return div('vrm-preview',titleRow('VRM 1.0 preview'),
+    info('Active preset weights and procedural overrides. Custom entries are Humanoit controls with no VRM preset name.'),
+    list)
+}
 
 export function headPanel(ctx){
   const head=ctx.body.head
@@ -171,7 +215,7 @@ export function headPanel(ctx){
       }catch(e){anatomySetup.textContent=e.message}
       finally{install.disabled=false}
     },'Download','secondary fill')
-    const panel=div('param-body',div('pad stack',titleRow('Preview expression'),presets,target.root,ctx.eyes.control),
+    const panel=div('param-body',div('pad stack',titleRow('Preview expression'),presets,target.root,ctx.eyes.control,cameraCapture(ctx),vrmPreview(ctx)),
       section(ctx,'Brow motion',!tables[atlasKey]?[anatomySetup,...(web&&!nativePack()?[]:[install])]:[
         toggle('Simulate upper-face tissue',ctx.s.head.tissue===true,v=>set('tissue',v)),
         info(ctx.s.head.tissue===true?'Furrow, Question and the Brow muscles sliders contract tissue beneath the skin. Direct rig controls still move joints.':'Brow muscles drive the joint rig. Enable tissue simulation for muscle contraction and sliding.'),

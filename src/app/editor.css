@@ -536,3 +536,11 @@ button.danger{color:#ed8a7e}button.primary.danger{background:#ae3755;color:white
 .viewport-settings .base-layer-settings .split{flex-wrap:wrap}
 .viewport-settings .base-layer-settings .hint{margin-top:8px}
 .viewport-actions{position:sticky;bottom:0;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;padding:9px;border-top:1px solid var(--line);background:var(--paper)}
+.camera-capture{display:grid;gap:8px;padding-top:4px}
+.camera-preview video{width:100%;max-width:280px;border:1px solid var(--line);border-radius:8px;transform:scaleX(-1)}
+.vrm-preview{display:grid;gap:8px;padding-top:4px}
+.vrm-preset-list{display:grid;gap:5px}
+.vrm-row{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px;font-size:12px}
+.vrm-name{font-weight:600;text-transform:capitalize}
+.vrm-value{color:var(--muted);font-variant-numeric:tabular-nums}
+.vrm-flags{grid-column:1/-1;color:var(--muted);font-size:11px}
