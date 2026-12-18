@@ -1,3 +1,6 @@
 [submodule "integrations/gnm"]
 	path = integrations/gnm
 	url = https://github.com/caneraktandmr-dot/GNM.git
+[submodule "integrations/mesh-2-hair"]
+	path = integrations/mesh-2-hair
+	url = https://github.com/vibegameengine/mesh-2-hair.git
