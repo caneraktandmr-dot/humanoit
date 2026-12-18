@@ -4,3 +4,6 @@
 [submodule "integrations/mesh-2-hair"]
 	path = integrations/mesh-2-hair
 	url = https://github.com/vibegameengine/mesh-2-hair.git
+[submodule "integrations/avatar-forcing"]
+	path = integrations/avatar-forcing
+	url = https://github.com/TaekyungKi/AvatarForcing.git
