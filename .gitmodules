@@ -13,3 +13,6 @@
 [submodule "integrations/rig-net"]
 	path = integrations/rig-net
 	url = https://github.com/zhan-xu/RigNet.git
+[submodule "integrations/charbaby"]
+	path = integrations/charbaby
+	url = https://github.com/directed-games/charbaby.git
