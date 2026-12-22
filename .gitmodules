@@ -16,3 +16,21 @@
 [submodule "integrations/charbaby"]
 	path = integrations/charbaby
 	url = https://github.com/directed-games/charbaby.git
+[submodule "integrations/blender-kiln"]
+	path = integrations/blender-kiln
+	url = https://github.com/elithril/blender-kiln.git
+[submodule "integrations/video-into-blender"]
+	path = integrations/video-into-blender
+	url = https://github.com/s0ck3t/VideoIntoBlenderModel.git
+[submodule "integrations/svad"]
+	path = integrations/svad
+	url = https://github.com/yc4ny/SVAD.git
+[submodule "integrations/digs-avatar"]
+	path = integrations/digs-avatar
+	url = https://github.com/KLMAV-CUC/DiGS-Avatar.git
+[submodule "integrations/supra-tex"]
+	path = integrations/supra-tex
+	url = https://github.com/Supra-3D/SUPRA-Tex.git
+[submodule "integrations/capa"]
+	path = integrations/capa
+	url = https://github.com/ncsoft/CaPa.git
