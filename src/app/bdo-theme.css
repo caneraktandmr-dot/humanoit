@@ -1,0 +1,489 @@
+/* Black Desert–inspired obsidian & antique gold character creator theme (Enhanced) */
+:root {
+  --pg-bg: #07090d;
+  --pg-panel: rgba(11, 13, 19, 0.8);
+  --pg-panel-2: rgba(7, 9, 14, 0.9);
+  --pg-raised: rgba(22, 25, 34, 0.86);
+  --pg-sunken: rgba(5, 7, 11, 0.82);
+  --pg-hover: rgba(212, 178, 106, 0.14);
+  --pg-border: rgba(212, 178, 106, 0.22);
+  --pg-border-2: rgba(212, 178, 106, 0.36);
+  --pg-border-3: rgba(240, 212, 144, 0.62);
+  --pg-text: #f5f0e6;
+  --pg-text-2: #bdb3a0;
+  --pg-accent: #c8a256;
+  --pg-accent-2: #edd08a;
+  --pg-inset: inset 0 1px 0 rgba(255, 246, 218, 0.1);
+  --pg-field-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+
+  --paper: var(--pg-panel);
+  --ink: var(--pg-text);
+  --text: #eae2d3;
+  --sub: var(--pg-text-2);
+  --faint: #81796b;
+  --line: var(--pg-border);
+  --hair: rgba(212, 178, 106, 0.12);
+  --fill: var(--pg-sunken);
+  --hover: var(--pg-hover);
+  --accent: var(--pg-accent-2);
+  --strong: #f8e2ad;
+  --soft: rgba(200, 162, 86, 0.2);
+  --gold-glow: 0 0 16px rgba(232, 201, 130, 0.24);
+}
+
+/* Dramatic studio atmosphere & warm crown spotlight */
+body {
+  background:
+    radial-gradient(ellipse 60% 42% at 50% 18%, rgba(212, 178, 106, 0.09) 0%, transparent 70%),
+    radial-gradient(circle at 50% 34%, #1d2230 0%, #0b0e15 52%, #040508 100%);
+  color: var(--ink);
+}
+
+/* Sleek gold-tinted scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(6, 8, 12, 0.4);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(212, 178, 106, 0.28);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(237, 208, 138, 0.52);
+}
+
+/* Floating top bar with hairline gilded underside */
+.topbar {
+  background: linear-gradient(180deg, rgba(9, 11, 16, 0.95) 0%, rgba(10, 12, 18, 0.72) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--pg-border);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.52),
+    inset 0 -1px 0 rgba(237, 208, 138, 0.08);
+}
+
+.brand strong {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Smoked-glass floating panels with subtle gilded corner brackets */
+.gallery,
+.inspector {
+  background:
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) top left / 14px 1.5px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) top left / 1.5px 14px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) top right / 14px 1.5px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) top right / 1.5px 14px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) bottom left / 14px 1.5px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) bottom left / 1.5px 14px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) bottom right / 14px 1.5px no-repeat,
+    linear-gradient(var(--pg-accent-2), var(--pg-accent-2)) bottom right / 1.5px 14px no-repeat,
+    var(--pg-panel);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--pg-border);
+  border-radius: 10px;
+  box-shadow:
+    0 22px 48px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 242, 206, 0.09);
+  overflow: hidden;
+}
+
+/* Left category icon rail */
+.library-rail {
+  background: linear-gradient(180deg, rgba(6, 8, 12, 0.94) 0%, rgba(10, 12, 18, 0.88) 100%);
+  border-right: 1px solid var(--pg-border);
+}
+
+.library-entry {
+  position: relative;
+  transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+  letter-spacing: 0.02em;
+}
+
+.library-entry[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 20%;
+  bottom: 20%;
+  width: 2.5px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #f8e4b1 0%, #c8a256 100%);
+  box-shadow: 0 0 10px rgba(237, 208, 138, 0.65);
+}
+
+.library-entry[aria-pressed="true"],
+.mode[aria-pressed="true"],
+.choose button[aria-pressed="true"] {
+  color: var(--accent);
+  background: linear-gradient(180deg, rgba(200, 162, 86, 0.28) 0%, rgba(200, 162, 86, 0.08) 100%);
+  border-color: var(--pg-border-3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 245, 214, 0.2),
+    var(--gold-glow);
+}
+
+/* Brushed-gold primary action button with sheen */
+button.primary {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #eed28c 0%, #c29642 52%, #a97f31 100%);
+  color: #140f06;
+  border-color: #f6df9e;
+  letter-spacing: 0.03em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 238, 0.55),
+    0 4px 16px rgba(200, 162, 86, 0.3);
+  transition: transform 0.15s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+button.primary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.38) 50%, transparent 70%);
+  transform: translateX(-110%);
+  transition: transform 0.55s ease;
+  pointer-events: none;
+}
+
+button.primary:not(:disabled):hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  color: #0d0903;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 238, 0.65),
+    0 6px 20px rgba(232, 201, 130, 0.4);
+}
+
+button.primary:not(:disabled):hover::after {
+  transform: translateX(110%);
+}
+
+button.secondary,
+.main-actions .tool {
+  border-color: var(--pg-border);
+  background: rgba(18, 21, 30, 0.84);
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+button.secondary:not(:disabled):hover,
+.main-actions .tool:not(:disabled):hover {
+  border-color: var(--pg-border-3);
+  color: var(--accent);
+}
+
+/* Preset cards with subtle lift & gold halo */
+.preset {
+  transition: transform 0.18s ease;
+}
+
+.preset:hover {
+  transform: translateY(-2px);
+}
+
+.preset-picture {
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: radial-gradient(circle at 50% 35%, #1d212d 0%, #090b10 100%);
+}
+
+.preset:hover .preset-picture::after {
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 18px rgba(237, 208, 138, 0.28);
+}
+
+.preset[aria-pressed="true"] .preset-picture::after {
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    0 0 22px rgba(237, 208, 138, 0.36);
+}
+
+.tick-mark {
+  background: linear-gradient(180deg, #f3d996 0%, #c19540 100%);
+  color: #120d04;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* Section headers & footers */
+.property-title {
+  background: linear-gradient(90deg, rgba(200, 162, 86, 0.18) 0%, rgba(200, 162, 86, 0.03) 65%, transparent 100%);
+  border-bottom: 1px solid var(--pg-border);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+
+.rail-footer,
+.library-bottom {
+  background: linear-gradient(180deg, rgba(8, 10, 15, 0.86) 0%, rgba(6, 8, 12, 0.94) 100%);
+  border-top: 1px solid var(--pg-border);
+}
+
+/* Precision RPG sliders */
+input[type="range"] {
+  accent-color: var(--pg-accent-2);
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, rgba(200, 162, 86, 0.36), rgba(255, 255, 255, 0.12));
+  border: 1px solid rgba(212, 178, 106, 0.18);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #faebc1 0%, #c49844 100%);
+  border: 1px solid #fff2cc;
+  box-shadow: 0 0 10px rgba(237, 208, 138, 0.55);
+}
+
+/* Param highlight row */
+.param.inspected {
+  background: linear-gradient(90deg, rgba(200, 162, 86, 0.2) 0%, transparent 100%);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+/* Alternate luxury theme presets */
+:root[data-bdo-theme="silver"] {
+  --pg-accent: #8fa3c4;
+  --pg-accent-2: #c6d7f2;
+  --pg-border: rgba(168, 192, 228, 0.22);
+  --pg-border-2: rgba(168, 192, 228, 0.36);
+  --pg-border-3: rgba(198, 215, 242, 0.62);
+  --pg-hover: rgba(168, 192, 228, 0.14);
+  --strong: #dce8ff;
+  --soft: rgba(143, 163, 196, 0.2);
+  --gold-glow: 0 0 16px rgba(168, 192, 228, 0.28);
+}
+
+:root[data-bdo-theme="crimson"] {
+  --pg-accent: #b84a56;
+  --pg-accent-2: #eb8c96;
+  --pg-border: rgba(214, 112, 124, 0.22);
+  --pg-border-2: rgba(214, 112, 124, 0.36);
+  --pg-border-3: rgba(235, 140, 150, 0.62);
+  --pg-hover: rgba(214, 112, 124, 0.14);
+  --strong: #ffd2d6;
+  --soft: rgba(184, 74, 86, 0.2);
+  --gold-glow: 0 0 16px rgba(235, 140, 150, 0.28);
+}
+
+/* Dramatic loading screen */
+#loading {
+  background:
+    radial-gradient(circle at 50% 44%, rgba(212, 178, 106, 0.12) 0%, transparent 45%),
+    radial-gradient(circle at 50% 50%, #151924 0%, #07090d 72%);
+}
+
+#loading .brand img {
+  border-radius: 50%;
+  padding: 2px;
+  border: 1px solid var(--pg-border-3);
+  box-shadow: 0 0 18px rgba(237, 208, 138, 0.45);
+  animation: bdo-pulse 2.2s ease-in-out infinite;
+}
+
+#loading progress {
+  accent-color: var(--pg-accent-2);
+  height: 5px;
+  border-radius: 99px;
+}
+
+@keyframes bdo-pulse {
+  0%, 100% { box-shadow: 0 0 12px rgba(237, 208, 138, 0.32); transform: scale(1); }
+  50% { box-shadow: 0 0 26px rgba(237, 208, 138, 0.68); transform: scale(1.06); }
+}
+
+/* Floating BDO quick toolbar (theme switcher + cinematic photo mode) */
+.bdo-shell-bar {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(9, 11, 16, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--pg-border-2);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), var(--pg-inset);
+}
+
+.bdo-shell-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  color: var(--pg-text-2);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.bdo-shell-btn:hover,
+.bdo-shell-btn[aria-pressed="true"] {
+  color: var(--pg-accent-2);
+  border-color: var(--pg-border-3);
+  background: var(--soft);
+}
+
+.bdo-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.bdo-swatch.gold { background: #e7c980; }
+.bdo-swatch.silver { background: #c6d7f2; }
+.bdo-swatch.crimson { background: #eb8c96; }
+
+/* Cinematic Photo Mode: smoothly fade editor chrome */
+.topbar,
+.gallery,
+.inspector {
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+:root[data-bdo-photo="on"] .topbar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-12px);
+}
+
+:root[data-bdo-photo="on"] .gallery {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-18px);
+}
+
+:root[data-bdo-photo="on"] .inspector {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(18px);
+}
+
+/* Static Pose Library switcher drawer */
+.bdo-pose-panel {
+  position: fixed;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 39;
+  width: min(560px, 92vw);
+  max-height: min(320px, 48vh);
+  overflow: auto;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--pg-panel);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--pg-border-2);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62), var(--pg-inset);
+}
+
+.bdo-pose-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--pg-accent-2);
+}
+
+.bdo-pose-tag {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--pg-border-2);
+  color: var(--pg-text-2);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.bdo-pose-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.bdo-pose-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.bdo-pose-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  text-align: left;
+  background: rgba(16, 19, 27, 0.86);
+  border: 1px solid var(--pg-border);
+  color: var(--pg-text);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.15s ease;
+}
+
+.bdo-pose-card:hover {
+  border-color: var(--pg-border-3);
+  transform: translateY(-1px);
+}
+
+.bdo-pose-card[aria-pressed="true"] {
+  border-color: var(--pg-accent-2);
+  background: linear-gradient(180deg, rgba(200, 162, 86, 0.24) 0%, rgba(200, 162, 86, 0.08) 100%);
+  box-shadow: var(--gold-glow);
+}
+
+.bdo-pose-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pg-text);
+}
+
+.bdo-pose-card[aria-pressed="true"] .bdo-pose-name {
+  color: var(--pg-accent-2);
+}
+
+.bdo-pose-desc {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--pg-text-2);
+  white-space: normal;
+}
+
+:root[data-bdo-photo="on"] .bdo-pose-panel {
+  opacity: 0;
+  pointer-events: none;
+}

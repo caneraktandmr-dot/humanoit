@@ -1,4 +1,5 @@
 import {packageRoutes} from '../services/package-catalog.mjs'
+import {callPortraitActingStudio} from '../services/portrait-acting-studio.mjs'
 import {createServer} from 'node:http'
 import {connectPage,pairing,readyPage} from './pairing.mjs'
 
@@ -21,6 +22,7 @@ const routes=new Map([
   ['/api/forma-hair/safe-poll',['POST']],
   ['/api/forma-lips/status',['GET']],
   ['/api/forma-lips/height',['POST']],
+  ['/api/portrait-acting',['POST']],
   ['/api/humanoit/keys',['GET','POST']]
 ])
 const forwarded=['accept','content-type','cache-control','x-forma','x-humanoit']
@@ -126,6 +128,23 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
     if(active>=8)return json(res,429,{error:'Companion busy. Try again shortly.'})
     active++
     res.once('close',()=>active--)
+    if(url==='/api/portrait-acting'){
+      const chunks=[]
+      let total=0
+      for await(const chunk of req){
+        total+=chunk.length
+        if(total>2*1024*1024)return json(res,413,{error:'Request body too large.'})
+        chunks.push(chunk)
+      }
+      let payload={}
+      if(chunks.length){
+        try{payload=JSON.parse(Buffer.concat(chunks).toString('utf8'))}
+        catch{return json(res,400,{error:'Invalid JSON body.'})}
+      }
+      const useMock=payload.mock!==undefined?Boolean(payload.mock):!process.env.PORTRAIT_ACTING_STUDIO_URL
+      const result=await callPortraitActingStudio(payload,{mock:useMock})
+      return json(res,200,result)
+    }
     if(url.startsWith('/api/forma-hair/'))res.setHeader('Access-Control-Expose-Headers','X-Hair-Edge')
     return dispatch(services,req,res,host)
   }
