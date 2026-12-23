@@ -86,9 +86,11 @@ test('head preparation rejects truncated or linked sources and preserves existin
   await assert.rejects(run(undefined),/Missing head model input/)
   await assert.rejects(run('relative'),/Missing head model input/)
   await assert.rejects(run(file),/Incompatible head model input/)
-  await symlink(file,link,'file')
-  await assert.rejects(run(link),/Incompatible head model input/)
-  assert.deepEqual((await readdir(root)).sort(),['linked','raw'])
+  let linked=true
+  try{await symlink(file,link,'file')}
+  catch(error){if(error.code==='EPERM'||error.code==='ENOTSUP')linked=false;else throw error}
+  if(linked)await assert.rejects(run(link),/Incompatible head model input/)
+  assert.deepEqual((await readdir(root)).sort(),linked?['linked','raw']:['raw'])
   await assert.rejects(convertHead({output:file,sources:{}}),/new head package staging path/)
   assert.equal(await readFile(file,'utf8'),'original')
 })

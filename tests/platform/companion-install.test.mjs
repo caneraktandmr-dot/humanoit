@@ -89,7 +89,11 @@ test('read-only optional data works independently alongside installed stocking d
   assert.equal((await get(fileRoute(key))).status,404)
   await assert.rejects(readMountedFile(key,pack,root,source),/checksum/)
   await rm(path)
-  await symlink(join(pack,contactKey),path,'file')
+  try{await symlink(join(pack,contactKey),path,'file')}
+  catch(error){
+    if(error.code==='EPERM'||error.code==='ENOTSUP'){t.skip('File symlink needs Developer Mode or admin rights on Windows');return}
+    throw error
+  }
   await assert.rejects(readMountedFile(key,pack,root,source),/link/)
 })
 

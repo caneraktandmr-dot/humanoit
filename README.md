@@ -109,6 +109,7 @@ See the [editor guide](docs/editor.md) for shortcuts, cloth previews, texture ma
 - **Test without character files** with `npm run test:public`. Run `npm test` for the full suite with local packages.
 - **Explore the code** in the [editor](src/app/), [hair tools](src/hair-studio/), [clothing tools](src/clothing/), [Companion](companion/) and [package catalog](services/package-catalog.mjs).
 - **Host the editor or connect an assistant** using the [browser and MCP guide](docs/browser-and-mcp.md). The [Companion guide](docs/companion.md) covers native tools and hardware support.
+- **BDO-style creator shell** (theme switcher, photo mode, pose library, Portrait Acting expressions): see [docs/bdo-creator.md](docs/bdo-creator.md).
 - **Report a bug or send a change** using the [contribution guide](CONTRIBUTING.md). Please [report security issues privately](SECURITY.md).
 
 ## License and credits

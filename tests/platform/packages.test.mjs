@@ -113,7 +113,11 @@ test('failed, oversized and cancelled downloads retain the original and remove a
 test('missing core, linked models and existing imports fail closed',async t=>{
   const root=await temp(t),old=join(root,'original')
   await writeFile(old,'unchanged')
-  await symlink(old,join(root,models.pose.path),'file')
+  try{await symlink(old,join(root,models.pose.path),'file')}
+  catch(error){
+    if(error.code==='EPERM'||error.code==='ENOTSUP'){t.skip('File symlink needs Developer Mode or admin rights on Windows');return}
+    throw error
+  }
   await assert.rejects(readModel('pose',root),/link/)
   assert.deepEqual(await availableFiles(root),[])
   await assert.rejects(importPack(root,join(root,'new')),/Runtime or Tables/)

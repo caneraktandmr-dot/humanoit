@@ -8,8 +8,10 @@ import {
 } from '../../services/portrait-acting-studio.mjs';
 import {
   createBlendshapePlayer,
+  humanoitExpressionValues,
   mapFrameToHumanoitExpression,
 } from '../../src/face/portrait-acting-adapter.js';
+import { expressions } from '../../src/head/catalog.js';
 
 test('normalizeBlendshapePayload unwraps Gradio data and clamps values', () => {
   const raw = {
@@ -67,4 +69,17 @@ test('mapFrameToHumanoitExpression and player map ARKit weights to Humanoit cont
   assert.equal(mapped.smile, 0.6);
   assert.equal(mapped.browDown, 0.4);
   assert.equal(mapped.headPose.pitch, 1.5);
+});
+
+test('humanoitExpressionValues emits only catalog expression keys', () => {
+  const values = humanoitExpressionValues({
+    smile: 0.8, jawOpen: 0.3, blinkLeft: 1, blinkRight: 0, browUp: 0.5,
+    browDown: 0.4, pucker: 0.2, cheekPuff: 0.1,
+  });
+  const keys = new Set(expressions.map((e) => e.id));
+  for (const key of Object.keys(values)) assert.ok(keys.has(key), `unknown expression key: ${key}`);
+  assert.equal(values.smile, 0.8);
+  assert.equal(values.blink, 0.5);
+  assert.equal(values.browRaise, 0.4);
+  assert.deepEqual(humanoitExpressionValues({}), {});
 });

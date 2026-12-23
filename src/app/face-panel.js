@@ -171,7 +171,27 @@ export function headPanel(ctx){
       }catch(e){anatomySetup.textContent=e.message}
       finally{install.disabled=false}
     },'Download','secondary fill')
-    const panel=div('param-body',div('pad stack',titleRow('Preview expression'),presets,target.root,ctx.eyes.control),
+    const actingStatus=info('Portrait Acting: bir ifade seç, sonuç yüze uygulansın. Companion kapalıyken örnek (mock) yanıt döner.')
+    const actingRow=div('chip-grid')
+    for(const [value,label] of [['smile','Gülümse'],['talk','Konuş'],['surprise','Şaşır'],['angry','Kızgın'],['neutral','Nötr']]){
+      const b=button(label,async()=>{
+        actingStatus.textContent='İfade hazırlanıyor…'
+        try{
+          const {localFetch}=await import('../platform/companion.js')
+          const {createBlendshapePlayer,humanoitExpressionValues}=await import('../face/portrait-acting-adapter.js')
+          const response=await localFetch('portrait-acting','/api/portrait-acting',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expression:value})})
+          if(!response.ok)throw Error('HTTP '+response.status)
+          const sequence=await response.json()
+          const player=createBlendshapePlayer(sequence)
+          const values=humanoitExpressionValues(player.getExpressionAt(player.duration/2))
+          ctx.edit(s=>{s.head.expression={...values};s.head.rawExpression={}},'commit',{panel:true})
+          actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' ifade uygulandı: '+label
+        }catch(e){actingStatus.textContent='İfade uygulanamadı: '+e.message}
+      },'','chip')
+      actingRow.append(b)
+    }
+    const acting=section(ctx,'Portrait Acting',[actingRow,actingStatus],true)
+    const panel=div('param-body',div('pad stack',titleRow('Preview expression'),presets,target.root,ctx.eyes.control,acting),
       section(ctx,'Brow motion',!tables[atlasKey]?[anatomySetup,...(web&&!nativePack()?[]:[install])]:[
         toggle('Simulate upper-face tissue',ctx.s.head.tissue===true,v=>set('tissue',v)),
         info(ctx.s.head.tissue===true?'Furrow, Question and the Brow muscles sliders contract tissue beneath the skin. Direct rig controls still move joints.':'Brow muscles drive the joint rig. Enable tissue simulation for muscle contraction and sliding.'),

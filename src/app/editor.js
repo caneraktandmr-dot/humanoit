@@ -922,6 +922,20 @@ export async function start(choice){
       else if(!warning&&!params.has('dynamic')&&!params.has('motion')&&!params.has('compare'))ctx.motion.restoreRoutine()
       params.delete('dynamic')
     }
+    // BDO creator shell bridge: static poses freeze the built-in Idle clip at
+    // the pose phase; dynamic poses play their motion clip when installed.
+    window.addEventListener('humanoit:pose-select',event=>{
+      const pose=event.detail||{}
+      if(ctx.s.engine!=='epic'||ctx.loading)return
+      const wanted=pose.preview?.clip||pose.clip
+      const clip=wanted&&ctx.motion.hasClip(wanted)?wanted:'Idle'
+      const dynamic=Boolean(pose.preview?.dynamic||pose.dynamic)&&clip===wanted
+      if(!isLab(ctx.tab))ctx.switchTab(dynamic?'Animation':'Pose',true,dynamic?'Library':'Motion')
+      ctx.motion.start(clip,dynamic?1:0,Number(pose.preview?.time)||0)
+      if(pose.cameraHint==='head')ctx.focus('head',false)
+      const angle={'\u00d6n':'front','3/4':'threeQuarter','Yan':'left','Arka':'back'}[pose.angle]
+      if(angle)ctx.view.orient(angle)
+    })
     const custom=params.get('import')==='custom',example=['camera','head'].includes(params.get('example'))?params.get('example'):params.get('example')==='1'
     if(custom){params.delete('import');params.delete('example')}
     const linked=!warning&&key===ctx.s.preset&&(params.has('preset')||preview)

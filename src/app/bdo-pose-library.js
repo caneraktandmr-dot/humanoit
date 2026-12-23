@@ -163,6 +163,27 @@ export const STATIC_POSE_LIBRARY = [
   },
 ];
 
+// Dynamic poses reference real motion clips already shipped with the editor.
+// Entries whose clip is not installed (e.g. Dance) fall back to Idle in the
+// editor bridge; see the humanoit:pose-select listener in src/app/editor.js.
+export const DYNAMIC_POSE_LIBRARY = [
+  { id: 'dyn-idle', label: 'Nefes Alan Idle', category: 'Temel', clip: 'Idle', dynamic: true, description: 'Duran canlı nefes ve bakış animasyonu.', cameraHint: 'body', defaultAngle: 'Ön' },
+  { id: 'dyn-dance', label: 'Dans', category: 'Aksiyon', clip: 'Dance', dynamic: true, description: 'Yerleşik dans hareketi (kuruluysa).', cameraHint: 'body', defaultAngle: 'Ön' },
+  { id: 'dyn-sitting', label: 'Oturma', category: 'Yaşam Tarzı', clip: 'Sitting', dynamic: true, description: 'Yakalanmış oturma pozu (kuruluysa).', cameraHint: 'body', defaultAngle: '3/4' },
+];
+
+/**
+ * Preview used by the editor bridge for static poses: the built-in Idle clip
+ * frozen at a pose-specific phase. WaveSpeed-style reference poses are
+ * composition guides until dedicated mocap is added per pose.
+ */
+export function posePreview(pose) {
+  if (pose?.clip) return { clip: pose.clip, dynamic: Boolean(pose.dynamic), time: 0 };
+  const index = STATIC_POSE_LIBRARY.findIndex((entry) => entry.id === pose?.id);
+  const slot = index < 0 ? 0 : index;
+  return { clip: 'Idle', dynamic: false, time: Number((1.5 + slot * 2.37).toFixed(2)) };
+}
+
 export function filterPosesByCategory(category = 'Tümü', library = STATIC_POSE_LIBRARY) {
   if (!category || category === 'Tümü') return [...library];
   return library.filter((pose) => pose.category === category);

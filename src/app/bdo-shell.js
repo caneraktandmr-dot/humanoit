@@ -1,10 +1,12 @@
 // Floating theme switcher, cinematic photo mode, and static pose library panel.
 import {
+  DYNAMIC_POSE_LIBRARY,
   POSE_ANGLES,
   POSE_CATEGORIES,
   POSE_STYLES,
   STATIC_POSE_LIBRARY,
   filterPosesByCategory,
+  posePreview,
 } from './bdo-pose-library.js';
 
 const STORAGE_KEY = 'humanoit.bdo.theme';
@@ -133,7 +135,7 @@ function initBdoShell() {
   const emitSelection = (pose) => {
     window.dispatchEvent(
       new CustomEvent('humanoit:pose-select', {
-        detail: { ...pose, angle: activeAngle, style: activeStyle },
+        detail: { ...pose, angle: activeAngle, style: activeStyle, preview: posePreview(pose) },
       }),
     );
   };
@@ -213,6 +215,23 @@ function initBdoShell() {
   });
 
   renderGrid();
+
+  const dynamicRow = document.createElement('div');
+  dynamicRow.className = 'bdo-pose-filters';
+  dynamicRow.style.marginTop = '8px';
+  const dynamicTitle = document.createElement('span');
+  dynamicTitle.className = 'bdo-pose-tag';
+  dynamicTitle.textContent = 'Dinamik (oynat)';
+  dynamicRow.appendChild(dynamicTitle);
+  for (const pose of DYNAMIC_POSE_LIBRARY) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'bdo-shell-btn';
+    btn.textContent = pose.label;
+    btn.addEventListener('click', () => emitSelection(pose));
+    dynamicRow.appendChild(btn);
+  }
+  posePanel.appendChild(dynamicRow);
 
   poseToggleBtn.addEventListener('click', () => {
     const open = posePanel.hidden;

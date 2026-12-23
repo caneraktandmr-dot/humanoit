@@ -40,6 +40,28 @@ export function mapFrameToHumanoitExpression(frame) {
 }
 
 /**
+ * Convert adapter expression weights into Humanoit's catalog expression keys
+ * (src/head/catalog.js: expressions / expressionPresets values).
+ */
+export function humanoitExpressionValues(mapped = {}) {
+  const values = {};
+  const put = (key, value) => {
+    const v = clamp01(value);
+    if (v > 0.001) values[key] = Number(v.toFixed(4));
+  };
+  put('smile', mapped.smile);
+  put('jawOpen', mapped.jawOpen);
+  put('blink', avg(mapped.blinkLeft, mapped.blinkRight));
+  put('browRaise', clamp01(mapped.browUp) * 0.8);
+  put('browInner', clamp01(mapped.browUp) * 0.5);
+  put('browDown', mapped.browDown);
+  put('frown', clamp01(mapped.browDown) * 0.5);
+  put('funnel', mapped.pucker);
+  put('puff', mapped.cheekPuff);
+  return values;
+}
+
+/**
  * Lightweight frame player for a normalized blendshape sequence.
  */
 export function createBlendshapePlayer(sequence) {
