@@ -55,6 +55,33 @@ function paintBackground(ctx,g,out){
   g.fillStyle=blend;g.fillRect(0,0,out.width,out.height*rx/ry)
   g.restore()
 }
+// Record a short turntable video (WebM) of the current view: the camera
+// spins via the studio turntable while photo() frames are drawn into a 2D
+// canvas stream. Falls back to a clear error where capture is unsupported.
+export function captureVideo(ctx,{seconds=4,fps=30}={}){
+  return new Promise((resolve,reject)=>{
+    const canvas=document.createElement('canvas')
+    if(!canvas.captureStream||typeof MediaRecorder==='undefined')
+      return reject(Error('Video capture is not supported in this browser.'))
+    const first=photo(ctx,Infinity,false,false)
+    canvas.width=first.width;canvas.height=first.height
+    const g=canvas.getContext('2d');g.drawImage(first,0,0)
+    const mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm']
+      .find(type=>MediaRecorder.isTypeSupported(type))
+    if(!mime)return reject(Error('WebM recording is not supported in this browser.'))
+    const recorder=new MediaRecorder(canvas.captureStream(fps),{mimeType:mime,videoBitsPerSecond:8_000_000})
+    const chunks=[]
+    recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data)}
+    recorder.onerror=()=>reject(Error('Video encoding failed'))
+    recorder.onstop=()=>resolve(new Blob(chunks,{type:mime}))
+    ctx.view?.turntable()
+    const timer=setInterval(()=>{
+      try{g.drawImage(photo(ctx,Infinity,false,false),0,0,canvas.width,canvas.height)}catch{/* keep last frame */}
+    },1000/fps)
+    recorder.start(200)
+    setTimeout(()=>{clearInterval(timer);ctx.view?.turntable();recorder.stop()},seconds*1000)
+  })
+}
 export function thumbnail(ctx){
   try{return photo(ctx,240,true).toDataURL('image/jpeg',.88)}
   finally{if(ctx.dom?.references?.active)ctx.stage.render()}

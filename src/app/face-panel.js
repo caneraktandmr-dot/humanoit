@@ -183,9 +183,19 @@ export function headPanel(ctx){
           if(!response.ok)throw Error('HTTP '+response.status)
           const sequence=await response.json()
           const player=createBlendshapePlayer(sequence)
-          const values=humanoitExpressionValues(player.getExpressionAt(player.duration/2))
-          ctx.edit(s=>{s.head.expression={...values};s.head.rawExpression={}},'commit',{panel:true})
-          actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' ifade uygulandı: '+label
+          const applyFrame=(at,phase)=>ctx.edit(s=>{s.head.expression={...humanoitExpressionValues(player.getExpressionAt(at))};s.head.rawExpression={}},phase,{panel:true})
+          if(player.frameCount>3&&player.duration>0){
+            actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' iz oynatılıyor: '+label
+            const step=1000/Math.max(1,player.fps),started=performance.now()
+            const timer=setInterval(()=>{
+              const at=(performance.now()-started)/1000
+              if(at>=player.duration){clearInterval(timer);applyFrame(player.duration,'commit');actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' ifade uygulandı: '+label}
+              else applyFrame(at,'drag')
+            },step)
+          }else{
+            applyFrame(player.duration/2,'commit')
+            actingStatus.textContent=(sequence.mock?'Örnek (mock)':'Canlı')+' ifade uygulandı: '+label
+          }
         }catch(e){actingStatus.textContent='İfade uygulanamadı: '+e.message}
       },'','chip')
       actingRow.append(b)

@@ -6,7 +6,7 @@ import {isRigged} from '../rig/schema.js'
 import {download,slug} from './ui.js'
 import {assemblyProjectFiles} from './storage.js'
 import {zipSync,strToU8} from 'fflate'
-import {capture} from './photo.js'
+import {capture,captureVideo} from './photo.js'
 import {measurementRows} from './measurement-report.js'
 const quote=v=>'"'+String(v??'').replaceAll('"','""')+'"'
 function wardrobeNote({included,omitted}){
@@ -26,7 +26,7 @@ export function measurements(ctx){
   return rows.map(r=>r.map(quote).join(',')).join('\r\n')+'\r\n'
 }
 export async function exportAsset(ctx,kind,save=download){
-  if(!isCharacterFile(kind)&&!['glb','obj','assembly','animation','game','csv','maps','faceMaps'].includes(kind))
+  if(!isCharacterFile(kind)&&!['glb','obj','assembly','animation','game','csv','maps','faceMaps','video','usdz'].includes(kind))
     throw Error('Unsupported export format.')
   if(ctx.s.engine==='epic'&&kind!=='csv'&&!await confirmExport(kind))return false
   const studio=ctx.stage?.figure?.studio
@@ -59,6 +59,11 @@ async function exportStill(ctx,kind,download){
     const file=await writeCharacterFile(ctx,kind)
     return download(file.bytes,name+file.suffix,file.type)
   }
+  if(kind==='video'){
+    const video=await captureVideo(ctx)
+    ctx.notify('Turntable video recorded (4 seconds).')
+    return download(video,name+'-turntable.webm','video/webm',{covered:false})
+  }
   if(kind==='csv')return download(measurements(ctx),name+'.csv','text/csv',{covered:false})
   if(kind==='maps'||kind==='faceMaps'){
     const {textureBundle}=await import('../studio/material-export.js')
@@ -69,6 +74,15 @@ async function exportStill(ctx,kind,download){
   const {glb,obj}=await import('../studio/rig-export.js')
   const {withBakedHair}=await import('../hair-studio/bake.js')
   return withBakedHair(ctx,async()=>{
+  if(kind==='usdz'){
+    const bytes=await glb(ctx.stage,name,ctx.resolution,null,posedOptions)
+    const {GLTFLoader}=await import('three/addons/loaders/GLTFLoader.js')
+    const {USDZExporter}=await import('three/addons/exporters/USDZExporter.js')
+    const parsed=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')
+    const archive=await new USDZExporter().parse(parsed.scene)
+    ctx.notify('Static USDZ exported with the current pose. Rigging stays in the GLB export.')
+    return download(archive,name+'.usdz','model/vnd.usdz+zip',{covered:false})
+  }
   if(kind==='obj')return download(await obj(ctx.stage,name),name+'.obj','text/plain',{covered:s.engine==='epic'})
   if(kind==='assembly'){
     const state=ctx.snapshot(true)

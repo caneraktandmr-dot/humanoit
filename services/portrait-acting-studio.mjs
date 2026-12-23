@@ -6,10 +6,41 @@
  * face/blendshape sequence contract that Humanoit's face tools can consume.
  */
 
+// The Space is a static site: its acting take is served as JSON at the path
+// below (verified against /api/tracks.json on the static host). It is not a
+// Gradio endpoint, so live mode is a plain GET of that track file.
 export const DEFAULT_SPACE_URL =
-  'https://rafaelcaricio-portrait-acting-studio.hf.space';
-export const DEFAULT_API_PATH = '/api/predict';
+  'https://rafaelcaricio-portrait-acting-studio.static.hf.space';
+export const DEFAULT_API_PATH = '/assets/track2_web/tracks/sample_take_01/track.json';
 export const DEFAULT_FPS = 30;
+
+// OpenXR blendshape names used by the static track -> ARKit-style names the
+// Humanoit adapter consumes.
+const OPENXR_BLENDSHAPE_MAP = {
+  JawDrop: 'jawOpen',
+  LipCornerPullerL: 'mouthSmileLeft',
+  LipCornerPullerR: 'mouthSmileRight',
+  EyesClosedL: 'eyeBlinkLeft',
+  EyesClosedR: 'eyeBlinkRight',
+  InnerBrowRaiserL: 'browInnerUp',
+  InnerBrowRaiserR: 'browInnerUp',
+  BrowLowererL: 'browDownLeft',
+  BrowLowererR: 'browDownRight',
+  CheekPuffL: 'cheekPuff',
+  CheekPuffR: 'cheekPuff',
+  LipPuckerL: 'mouthPucker',
+  LipPuckerR: 'mouthPucker',
+};
+
+function mapOpenxrBlendshapes(map) {
+  const out = { ...map };
+  for (const [name, weight] of Object.entries(map)) {
+    const target = OPENXR_BLENDSHAPE_MAP[name];
+    if (!target) continue;
+    out[target] = Math.max(out[target] ?? 0, weight);
+  }
+  return out;
+}
 
 function clamp01(value) {
   const n = Number(value);
@@ -80,10 +111,14 @@ export function normalizeBlendshapePayload(raw, options = {}) {
   const frames = rawFrames.map((frame, index) => {
     const time = Number.isFinite(Number(frame?.time))
       ? Number(frame.time)
-      : Number((index / fps).toFixed(4));
+      : Number.isFinite(Number(frame?.timestampMs))
+        ? Number((Number(frame.timestampMs) / 1000).toFixed(4))
+        : Number((index / fps).toFixed(4));
     return {
       time,
-      blendshapes: normalizeBlendshapeMap(frame?.blendshapes ?? frame),
+      blendshapes: mapOpenxrBlendshapes(
+        normalizeBlendshapeMap(frame?.blendshapes ?? frame?.openxrBlendshapes ?? frame),
+      ),
       headPose: normalizeHeadPose(frame?.headPose ?? frame?.head_pose),
     };
   });
@@ -160,7 +195,7 @@ export async function callPortraitActingStudio(input = {}, options = {}) {
     options.baseUrl || process.env.PORTRAIT_ACTING_STUDIO_URL || DEFAULT_SPACE_URL,
   ).replace(/\/+$/, '');
   const apiPath = String(
-    options.apiPath || process.env.PORTRAIT_ACTING_STUDIO_API || DEFAULT_API_PATH,
+    input.trackUrl || options.apiPath || process.env.PORTRAIT_ACTING_STUDIO_API || DEFAULT_API_PATH,
   );
   const endpoint = `${baseUrl}${apiPath.startsWith('/') ? apiPath : `/${apiPath}`}`;
   const token = options.token || process.env.PORTRAIT_ACTING_STUDIO_TOKEN || '';
@@ -170,12 +205,8 @@ export async function callPortraitActingStudio(input = {}, options = {}) {
     throw new Error('Fetch implementation is not available.');
   }
 
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-
-  const body = JSON.stringify({
-    data: [input.image ?? null, input.audio ?? null, input.expression ?? 'neutral'],
-  });
 
   const controller = new AbortController();
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 30000;
@@ -183,9 +214,8 @@ export async function callPortraitActingStudio(input = {}, options = {}) {
 
   try {
     const response = await fetchImpl(endpoint, {
-      method: 'POST',
+      method: 'GET',
       headers,
-      body,
       signal: controller.signal,
     });
 

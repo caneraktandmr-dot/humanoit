@@ -141,9 +141,16 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
         try{payload=JSON.parse(Buffer.concat(chunks).toString('utf8'))}
         catch{return json(res,400,{error:'Invalid JSON body.'})}
       }
-      const useMock=payload.mock!==undefined?Boolean(payload.mock):!process.env.PORTRAIT_ACTING_STUDIO_URL
-      const result=await callPortraitActingStudio(payload,{mock:useMock})
-      return json(res,200,result)
+      const forcedMock=String(process.env.PORTRAIT_ACTING_STUDIO_MOCK||'').toLowerCase()==='true'
+      const useMock=payload.mock!==undefined?Boolean(payload.mock):forcedMock
+      try{
+        const result=await callPortraitActingStudio(payload,{mock:useMock})
+        return json(res,200,result)
+      }catch(error){
+        if(useMock)throw error
+        const fallback=await callPortraitActingStudio(payload,{mock:true})
+        return json(res,200,{...fallback,fallback:true,warning:String(error?.message||error)})
+      }
     }
     if(url.startsWith('/api/forma-hair/'))res.setHeader('Access-Control-Expose-Headers','X-Hair-Edge')
     return dispatch(services,req,res,host)

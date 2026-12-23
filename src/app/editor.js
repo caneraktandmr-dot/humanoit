@@ -936,6 +936,16 @@ export async function start(choice){
       const angle={'\u00d6n':'front','3/4':'threeQuarter','Yan':'left','Arka':'back'}[pose.angle]
       if(angle)ctx.view.orient(angle)
     })
+    window.addEventListener('humanoit:share-character',async()=>{
+      const params=new URLSearchParams()
+      if(ctx.s?.preset)params.set('preset',ctx.s.preset)
+      if(ctx.s?.engine)params.set('engine',ctx.s.engine)
+      const url=`${location.origin}${location.pathname}?${params}`
+      try{
+        await navigator.clipboard.writeText(url)
+        ctx.notify('Character link copied: '+url)
+      }catch{ctx.notify(url)}
+    })
     const custom=params.get('import')==='custom',example=['camera','head'].includes(params.get('example'))?params.get('example'):params.get('example')==='1'
     if(custom){params.delete('import');params.delete('example')}
     const linked=!warning&&key===ctx.s.preset&&(params.has('preset')||preview)

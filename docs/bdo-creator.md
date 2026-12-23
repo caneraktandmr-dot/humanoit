@@ -36,11 +36,22 @@ into the project.
 
 Face → Expression → **Portrait Acting** sends the chosen expression
 (Gülümse, Konuş, Şaşır, Kızgın, Nötr) to Companion
-`POST /api/portrait-acting`, which calls the configured Hugging Face Space
-(`PORTRAIT_ACTING_STUDIO_URL`, optional `PORTRAIT_ACTING_STUDIO_TOKEN`) or
-returns a deterministic mock sequence when no URL is configured. The
-response is normalized to blendshape frames
-(`services/portrait-acting-studio.mjs`), mapped to Humanoit expression keys
-(`humanoitExpressionValues()` in `src/face/portrait-acting-adapter.js`), and
-applied to the face. The peak (middle) frame is applied as a static
-expression.
+`POST /api/portrait-acting`. The Space is a static site, so live mode GETs
+its acting track JSON (`assets/track2_web/tracks/sample_take_01/track.json`
+on the static host, override with `PORTRAIT_ACTING_STUDIO_URL` /
+`PORTRAIT_ACTING_STUDIO_API`); OpenXR blendshapes are mapped to the
+adapter's names. When the network call fails, Companion falls back to a
+deterministic mock expression (`PORTRAIT_ACTING_STUDIO_MOCK=true` forces
+mock). Multi-frame sequences play back on the face; short ones apply their
+peak frame.
+
+## Language, share link, video and USDZ
+
+- The floating bar has a TR/EN toggle for the shell's own labels (stored in
+  `localStorage`); pose names remain as authored.
+- **Linki Kopyala** copies a URL carrying the current preset/engine, which
+  the editor opens on load.
+- Export → **Turntable video** records a 4-second WebM of the current view
+  with the camera rotating (`captureVideo()` in `src/app/photo.js`).
+- Export → **USDZ model** writes a static USDZ of the current pose (from
+  the GLB export) for Blender/Apple AR; rigging stays in GLB.

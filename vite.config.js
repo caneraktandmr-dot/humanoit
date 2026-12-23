@@ -42,7 +42,15 @@ export default defineConfig(({mode})=>{
     build:{outDir:web?'output/web':'dist',copyPublicDir:false,target:'es2022',chunkSizeWarningLimit:800,
       rollupOptions:web?{
         input:{main:'index.html',editor:'editor.html',pack:'src/platform/web/worker.js'},
-        output:{entryFileNames:chunk=>chunk.name==='pack'?'pack-worker.js':'assets/[name]-[hash].js'}
+        output:{entryFileNames:chunk=>chunk.name==='pack'?'pack-worker.js':'assets/[name]-[hash].js',
+          // Keep the heavy 3D/UI vendor graph out of the editor entry chunk so
+          // it caches across releases and first load stays smaller.
+          manualChunks:id=>{
+            if(!id.includes('node_modules'))return
+            if(id.includes('/three/')||id.includes('three-mesh-bvh')||id.includes('meshoptimizer'))return 'three'
+            if(id.includes('/react')||id.includes('lucide-react'))return 'react'
+            if(id.includes('/lucide/'))return 'icons'
+          }}
       }:{input:{main:'index.html',editor:'editor.html',face:'face.html'}}}
   }
 })

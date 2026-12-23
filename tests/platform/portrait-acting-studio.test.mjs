@@ -71,6 +71,39 @@ test('mapFrameToHumanoitExpression and player map ARKit weights to Humanoit cont
   assert.equal(mapped.headPose.pitch, 1.5);
 });
 
+test('normalizeBlendshapePayload maps the static Space OpenXR track', () => {
+  const out = normalizeBlendshapePayload({
+    fps: 10,
+    frames: [{
+      timestampMs: 200,
+      openxrBlendshapes: { JawDrop: 0.7, LipCornerPullerL: 0.9, LipCornerPullerR: 0.5, EyesClosedL: 0.4, InnerBrowRaiserL: 0.3 },
+    }],
+  });
+  assert.equal(out.frames[0].time, 0.2);
+  assert.equal(out.frames[0].blendshapes.jawOpen, 0.7);
+  assert.equal(out.frames[0].blendshapes.mouthSmileLeft, 0.9);
+  assert.equal(out.frames[0].blendshapes.mouthSmileRight, 0.5);
+  assert.equal(out.frames[0].blendshapes.eyeBlinkLeft, 0.4);
+  assert.equal(out.frames[0].blendshapes.browInnerUp, 0.3);
+});
+
+test('callPortraitActingStudio live mode GETs the static track JSON', async () => {
+  let requested;
+  const result = await callPortraitActingStudio({}, {
+    fetchImpl: async (url, init) => {
+      requested = { url, init };
+      return {
+        ok: true,
+        json: async () => ({ fps: 10, frames: [{ timestampMs: 0, openxrBlendshapes: { JawDrop: 0.2 } }] }),
+      };
+    },
+  });
+  assert.equal(requested.init.method, 'GET');
+  assert.match(requested.url, /static\.hf\.space\/assets\/track2_web\/tracks\/sample_take_01\/track\.json$/);
+  assert.equal(result.mock, false);
+  assert.equal(result.frames[0].blendshapes.jawOpen, 0.2);
+});
+
 test('humanoitExpressionValues emits only catalog expression keys', () => {
   const values = humanoitExpressionValues({
     smile: 0.8, jawOpen: 0.3, blinkLeft: 1, blinkRight: 0, browUp: 0.5,

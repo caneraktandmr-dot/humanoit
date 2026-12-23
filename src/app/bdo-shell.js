@@ -11,6 +11,25 @@ import {
 
 const STORAGE_KEY = 'humanoit.bdo.theme';
 const POSE_STORAGE_KEY = 'humanoit.bdo.pose';
+const LANG_STORAGE_KEY = 'humanoit.bdo.lang';
+// The floating shell is translated; pose names/descriptions stay as authored.
+const STRINGS = {
+  tr: { photo: 'Fotoğraf Modu (F9)', poses: 'Pozlar', library: 'Poz Kütüphanesi', dynamic: 'Dinamik (oynat)', static: 'Statik', share: 'Linki Kopyala', lang: 'EN' },
+  en: { photo: 'Photo Mode (F9)', poses: 'Poses', library: 'Pose Library', dynamic: 'Dynamic (play)', static: 'Static', share: 'Copy Link', lang: 'TR' },
+};
+function readLanguage() {
+  try {
+    return localStorage.getItem(LANG_STORAGE_KEY) === 'en' ? 'en' : 'tr';
+  } catch {
+    return 'tr';
+  }
+}
+function poseThumb(pose, index) {
+  const sway = ((index * 37) % 11) - 5;
+  const arm = pose.cameraHint === 'head' ? 4 : 10 + (index % 3) * 4;
+  const headR = pose.cameraHint === 'head' ? 9 : 5;
+  return `<svg class="bdo-pose-thumb" viewBox="0 0 48 48" aria-hidden="true"><circle cx="${24 + sway / 3}" cy="${headR + 6}" r="${headR}" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M24 18 L${24 + sway} 34 M24 22 L${24 - arm} 30 M24 22 L${24 + arm} ${30 - (index % 4)} M${24 + sway} 34 L${20 + sway} 44 M${24 + sway} 34 L${28 + sway} 44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+}
 const THEMES = [
   { id: 'gold', label: 'Obsidyen Altın' },
   { id: 'silver', label: 'Gümüş Gece' },
@@ -41,6 +60,8 @@ function initBdoShell() {
     }
   })();
   let currentTheme = applyTheme(saved);
+  let lang = readLanguage();
+  const t = () => STRINGS[lang];
 
   const bar = document.createElement('div');
   bar.className = 'bdo-shell-bar';
@@ -67,7 +88,7 @@ function initBdoShell() {
   photoBtn.type = 'button';
   photoBtn.className = 'bdo-shell-btn';
   photoBtn.setAttribute('aria-pressed', 'false');
-  photoBtn.textContent = 'Fotoğraf Modu (F9)';
+  photoBtn.textContent = t().photo;
 
   const togglePhoto = () => {
     const next = document.documentElement.getAttribute('data-bdo-photo') !== 'on';
@@ -93,7 +114,7 @@ function initBdoShell() {
   poseToggleBtn.type = 'button';
   poseToggleBtn.className = 'bdo-shell-btn';
   poseToggleBtn.setAttribute('aria-pressed', 'false');
-  poseToggleBtn.textContent = 'Pozlar';
+  poseToggleBtn.textContent = t().poses;
 
   const posePanel = document.createElement('section');
   posePanel.className = 'bdo-pose-panel';
@@ -103,9 +124,9 @@ function initBdoShell() {
   const panelHead = document.createElement('div');
   panelHead.className = 'bdo-pose-head';
   panelHead.innerHTML =
-    '<strong>Poz Kütüphanesi</strong><span style="display:inline-flex;gap:6px;align-items:center">' +
+    `<strong class="bdo-pose-title">${t().library}</strong><span style="display:inline-flex;gap:6px;align-items:center">` +
     '<a href="https://wavespeed.ai/free-tools/ai-pose-gallery" target="_blank" rel="noopener noreferrer" class="bdo-pose-tag" style="text-decoration:none">WaveSpeed Referans</a>' +
-    '<span class="bdo-pose-tag">Statik</span></span>';
+    `<span class="bdo-pose-tag bdo-static-tag">${t().static}</span></span>`;
   posePanel.appendChild(panelHead);
 
   const filterRow = document.createElement('div');
@@ -183,7 +204,7 @@ function initBdoShell() {
       card.type = 'button';
       card.className = 'bdo-pose-card';
       card.setAttribute('aria-pressed', String(pose.id === activePoseId));
-      card.innerHTML = `<span class="bdo-pose-name">${pose.label}</span><span class="bdo-pose-desc">${pose.description}</span>`;
+      card.innerHTML = `${poseThumb(pose, STATIC_POSE_LIBRARY.indexOf(pose))}<span class="bdo-pose-name">${pose.label}</span><span class="bdo-pose-desc">${pose.description}</span>`;
       card.addEventListener('click', () => {
         activePoseId = pose.id;
         try {
@@ -221,7 +242,7 @@ function initBdoShell() {
   dynamicRow.style.marginTop = '8px';
   const dynamicTitle = document.createElement('span');
   dynamicTitle.className = 'bdo-pose-tag';
-  dynamicTitle.textContent = 'Dinamik (oynat)';
+  dynamicTitle.textContent = t().dynamic;
   dynamicRow.appendChild(dynamicTitle);
   for (const pose of DYNAMIC_POSE_LIBRARY) {
     const btn = document.createElement('button');
@@ -239,7 +260,40 @@ function initBdoShell() {
     poseToggleBtn.setAttribute('aria-pressed', String(open));
   });
 
+  const langBtn = document.createElement('button');
+  langBtn.type = 'button';
+  langBtn.className = 'bdo-shell-btn';
+  langBtn.textContent = t().lang;
+  langBtn.addEventListener('click', () => {
+    lang = lang === 'tr' ? 'en' : 'tr';
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // ignore storage failures
+    }
+    document.documentElement.lang = lang;
+    photoBtn.textContent = t().photo;
+    poseToggleBtn.textContent = t().poses;
+    langBtn.textContent = t().lang;
+    shareBtn.textContent = t().share;
+    const title = posePanel.querySelector('.bdo-pose-title');
+    if (title) title.textContent = t().library;
+    const staticTag = posePanel.querySelector('.bdo-static-tag');
+    if (staticTag) staticTag.textContent = t().static;
+    dynamicTitle.textContent = t().dynamic;
+  });
+
+  const shareBtn = document.createElement('button');
+  shareBtn.type = 'button';
+  shareBtn.className = 'bdo-shell-btn';
+  shareBtn.textContent = t().share;
+  shareBtn.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('humanoit:share-character'));
+  });
+
   bar.appendChild(poseToggleBtn);
+  bar.appendChild(langBtn);
+  bar.appendChild(shareBtn);
   document.body.appendChild(posePanel);
   document.body.appendChild(bar);
 }
