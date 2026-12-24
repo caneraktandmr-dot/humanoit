@@ -21,6 +21,7 @@ import {crops} from '../studio/view.js'
 import {bodyParams,bodyBlend,customBody,surveyPanel} from './body-panel.js'
 import {partsPanel,posePanel,stylePanel} from './parts.js'
 import {headPanel} from './face-panel.js'
+import {randomizePanel} from './randomize-panel.js'
 export function pages(ctx){
   const epic=ctx.s.engine==='epic'
   return {
@@ -146,7 +147,8 @@ export function shell(ctx){
     const destination=span('reset-destination')
     const all=button('Reset all',()=>ctx.resetPart(true),'RotateCcw','link reset-all')
     const savePoint=button('Save',()=>ctx.files.save(),'Save','secondary small save-point','Save the project and set a new reset point (⌘S)')
-    const checkpoint=div('checkpoint',destination,all,savePoint)
+    const randomize=button('Randomize',()=>randomizePanel(ctx).catch(e=>ctx.error(e)),'Sparkles','secondary small randomize-panel','Create a balanced variation for this panel. Undo restores the previous design.')
+    const checkpoint=div('checkpoint',destination,all,randomize,savePoint)
     let previous,previousId
     ctx.watch(()=>{
       const point=ctx.origin

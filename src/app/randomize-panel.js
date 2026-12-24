@@ -1,0 +1,158 @@
+import {allPresets,faceSettings} from '../head/catalog.js'
+import {appearanceControls} from '../portrait/complexion.js'
+import {paintEye} from '../portrait/eye-settings.js'
+import {cuts} from '../hair-studio/curves.js'
+import {digitControls,digitPresets} from '../extremities/index.js'
+import {poseChoices} from './models.js'
+
+const pick=items=>items[Math.floor(Math.random()*items.length)]
+const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
+export const safeVariation=(value,min,max,fraction=.08)=>{
+  const span=Math.max(0,max-min)
+  return clamp(value+(Math.random()*2-1)*span*fraction,min,max)
+}
+const varied=safeVariation
+const colors={
+  hair:['#201c1b','#352729','#583c35','#7b4731','#975b3d','#ce9c67','#d7c4a7'],
+  eye:['#372222','#613722','#845229','#b07c3d','#757442','#498369','#648db4','#8999a0'],
+  fabric:['#242431','#474e5d','#755a78','#557777','#294a64','#8c374b','#c89e76','#e5dfd7'],
+  skin:['#e7bbaa','#c89173','#d6a38c','#a96f5c']
+}
+
+function randomizeBody(ctx){
+  const controls=ctx.body.controls.filter(c=>c.metric&&!c.diagnostic&&Number.isFinite(c.min)&&Number.isFinite(c.max))
+  if(!controls.length)return false
+  ctx.edit(s=>{
+    for(const c of controls){
+      const value=s.targets[c.id]??(ctx.model.creatorValues||ctx.model.values)[c.id]
+      if(!Number.isFinite(value))continue
+      // Measurements move together only a little around the current fitted body.
+      const bounds=ctx.bounds?.[c.id]
+      const min=Math.max(c.min,Number.isFinite(bounds?.min)?bounds.min:c.min)
+      const max=Math.min(c.max,Number.isFinite(bounds?.max)?bounds.max:c.max)
+      if(min<=max)s.targets[c.id]=varied(value,min,max,.025)
+    }
+    s.solved=null
+  },'commit',{measure:true,resetFit:true,panel:true})
+  return true
+}
+
+function randomizeFace(ctx){
+  const ids=Object.keys(allPresets).filter(id=>id!=='neutral'&&ctx.body.head.presets?.[id])
+  if(!ids.length)return false
+  const id=pick(ids)
+  ctx.edit(s=>{s.head=faceSettings(id,s.head)},'commit',{panel:true})
+  return true
+}
+
+function randomizeEyes(ctx){
+  const color=pick(colors.eye),inner=pick(colors.eye.filter(x=>x!==color))
+  ctx.edit(s=>{
+    s.look.shade='studio';s.look.eyeSource='studio'
+    for(const side of ['left','right']){
+      paintEye(s.look,side,'eyeColor',color)
+      paintEye(s.look,side,'eyeInnerColor',inner)
+      paintEye(s.look,side,'eyeInnerMix',Math.round(38+Math.random()*30))
+      paintEye(s.look,side,'eyeSeed',Math.floor(Math.random()*99999))
+    }
+  },'commit',{panel:true})
+  return true
+}
+
+function randomizeHair(ctx){
+  ctx.edit(s=>{
+    s.look.shade='studio';s.look.hair='studio';s.look.hairColor=pick(colors.hair)
+    if(s.look.groom&&s.look.groom.cut!=='custom')s.look.groom.cut=pick(Object.keys(cuts))
+    if(ctx.sub==='Brows & lashes'){
+      s.look.browColor=pick(colors.hair)
+      s.look.browDensity=clamp(varied(s.look.browDensity??68,25,95,.12),25,95)
+      s.look.browLength=clamp(varied(s.look.browLength??0,-15,25,.12),-15,25)
+    }
+  },'commit',{panel:true})
+  return true
+}
+
+function randomizeDigits(ctx){
+  const area=ctx.tab,kind=ctx.sub==='Pose'?'pose':'shape'
+  const controls=digitControls.filter(c=>c.area===area&&c.kind===kind)
+  if(!controls.length)return false
+  const preset=kind==='pose'?pick(Object.values(digitPresets).filter(p=>p.area===area))?.values:null
+  ctx.edit(s=>{
+    for(const c of controls){
+      const min=Number.isFinite(c.min)?c.min:-100,max=Number.isFinite(c.max)?c.max:100
+      const current=s.digits.left?.[c.id]??s.digits[c.id]??0
+      const value=preset?clamp(preset[c.id]??0,min,max):varied(current,min,max,.1)
+      if(ctx.side==='both'){
+        delete s.digits[c.id]
+        s.digits.left[c.id]=value;s.digits.right[c.id]=value
+      }else s.digits[ctx.side][c.id]=value
+    }
+    if(kind==='shape'){
+      const key=area==='Hands'?'hands':null
+      if(key)s.detail[key]=varied(s.detail[key]??0,-25,25,.1)
+      else for(const id of ['length','feet','instep','ankles'])s.detail[id]=varied(s.detail[id]??0,-20,20,.1)
+    }
+  },'commit',{panel:true})
+  return true
+}
+
+function randomizeStyle(ctx){
+  const controls=appearanceControls.filter(c=>c.group!=='Eyes'&&c.group!=='Nails')
+  ctx.edit(s=>{
+    s.look.shade='studio'
+    for(const c of controls){
+      if(c.type==='color')s.look[c.id]=pick(c.id.toLowerCase().includes('brow')?colors.hair:c.id.toLowerCase().includes('skin')?colors.skin:colors.fabric)
+      else if(c.group==='Skin'||c.group==='Lips')s.look[c.id]=Math.round(varied(s.look[c.id]??c.default,c.min,c.max,.12))
+    }
+    s.look.skin=pick(colors.skin)
+  },'commit',{panel:true})
+  return true
+}
+
+function randomizeClothing(ctx){
+  const combinations=[['none','trousers','none'],['warmup','trousers','none'],['none','longskirt','none'],['none','none','scarf']]
+  const [outer,bottom,head]=pick(combinations)
+  ctx.edit(s=>{
+    s.look.shade='studio';s.look.clothing=true
+    s.look.outer=outer;s.look.bottom=bottom;s.look.head=head
+    s.look.top=pick(colors.fabric);s.look.shorts=pick(colors.fabric);s.look.trim=pick(colors.fabric)
+    s.look.details=Math.round(45+Math.random()*35)
+    if(bottom==='longskirt')s.look.skirt=false
+  },'commit',{panel:true})
+  return true
+}
+
+function randomizePose(ctx){
+  const choices=poseChoices(ctx.body.poses).map(([id])=>id).filter(id=>id!==ctx.s.pose)
+  if(!choices.length)return false
+  ctx.setPose(pick(choices))
+  ctx.edit(s=>{s.amount=Math.round(82+Math.random()*18);s.correctives=true},'commit',{panel:true})
+  return true
+}
+
+function randomizeDynamics(ctx){
+  const numeric={weight:[65,135],lateral:[-18,18],forward:[-18,18],gravity:[80,120],softness:[80,120],joints:[85,115],spread:[85,115],elasticity:[80,120],inertia:[45,85],damping:[55,90],friction:[55,90],feet:[85,115],legs:[85,115],torso:[85,115],arms:[85,115],hands:[85,115]}
+  ctx.edit(s=>{
+    const current=ctx.dynamics.settings()
+    s.dynamics={...s.dynamics}
+    for(const [key,[min,max]] of Object.entries(numeric))s.dynamics[key]=Math.round(varied(current[key],min,max,.08))
+  },'commit',{panel:true})
+  return true
+}
+
+export async function randomizePanel(ctx){
+  const handlers={Body:randomizeBody,Face:randomizeFace,Eyes:randomizeEyes,Hair:randomizeHair,Hands:randomizeDigits,Feet:randomizeDigits,
+    Style:randomizeStyle,Clothing:randomizeClothing,Pose:randomizePose,Dynamics:randomizeDynamics}
+  let changed=handlers[ctx.tab]?.(ctx)??false
+  if(ctx.tab==='Animation'){
+    const choices=['Idle',...(ctx.motion.hasClip('Sitting')?['Sitting']:[]),...(ctx.motion.hasClip('Dance')?['Dance']:[])]
+    const current=ctx.motion.id
+    const next=pick(choices.filter(id=>id!==current).length?choices.filter(id=>id!==current):choices)
+    await ctx.motion.selectClip(next,false)
+    changed=true
+  }
+  if(changed)ctx.notify(ctx.tab+' randomized within safe ranges.')
+  else ctx.notify('No compatible values are available to randomize here.')
+  return changed
+}
+
