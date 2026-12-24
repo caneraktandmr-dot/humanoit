@@ -1,13 +1,20 @@
 import {allPresets,faceSettings} from '../head/catalog.js'
 import {appearanceControls} from '../portrait/complexion.js'
 import {paintEye} from '../portrait/eye-settings.js'
-import {cuts} from '../hair-studio/curves.js'
+import {cuts,retiredCut} from '../hair-studio/curves.js'
 import {digitControls,digitPresets} from '../extremities/index.js'
 import {poseChoices} from './models.js'
 import {routines} from '../motion/routines.js'
 import {moods} from '../studio/rig-light.js'
+import {nightLooks} from '../content/night.js'
+import {makeLook} from '../clothing/atelier.js'
+import {wearOutfit} from '../clothing/outfits.js'
 
 const pick=items=>items[Math.floor(Math.random()*items.length)]
+const pickOther=(items,current)=>{
+  const next=items.filter(x=>x!==current)
+  return pick(next.length?next:items)
+}
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
 export const safeVariation=(value,min,max,fraction=.08)=>{
   const span=Math.max(0,max-min)
@@ -20,6 +27,7 @@ const colors={
   fabric:['#242431','#474e5d','#755a78','#557777','#294a64','#8c374b','#c89e76','#e5dfd7'],
   skin:['#e7bbaa','#c89173','#d6a38c','#a96f5c']
 }
+const activeCuts=()=>Object.keys(cuts).filter(k=>!retiredCut(k))
 
 function randomizeBody(ctx){
   const controls=ctx.body.controls.filter(c=>c.metric&&!c.diagnostic&&Number.isFinite(c.min)&&Number.isFinite(c.max))
@@ -41,15 +49,17 @@ function randomizeBody(ctx){
 
 function randomizeFace(ctx){
   if(ctx.sub==='Expression'){
-    const entries=Object.values(ctx.body.head.expressionPresets||{})
+    const entries=Object.entries(ctx.body.head.expressionPresets||{})
     if(!entries.length)return false
-    const preset=pick(entries)
+    const current=JSON.stringify(ctx.s.head.expression||{})
+    const other=entries.filter(([,p])=>JSON.stringify(p.values)!==current)
+    const [,preset]=pick(other.length?other:entries)
     ctx.edit(s=>{s.head.expression={...preset.values};s.head.rawExpression={}},'commit',{panel:true})
     return true
   }
   const ids=Object.keys(allPresets).filter(id=>id!=='neutral'&&ctx.body.head.presets?.[id])
   if(!ids.length)return false
-  const id=pick(ids)
+  const id=pickOther(ids,ctx.s.head.preset)
   ctx.edit(s=>{s.head=faceSettings(id,s.head)},'commit',{panel:true})
   return true
 }
@@ -70,7 +80,7 @@ function randomizeEyes(ctx){
     ctx.edit(s=>{for(const c of controls)s.head.expression[c.id]=varied(s.head.expression[c.id]??0,c.min,c.max,.08)},'commit',{panel:true})
     return true
   }
-  const color=pick(colors.eye),inner=pick(colors.eye.filter(x=>x!==color))
+  const color=pick(colors.eye),inner=pickOther(colors.eye,color)
   ctx.edit(s=>{
     s.look.shade='studio';s.look.eyeSource='studio'
     for(const side of ['left','right']){
@@ -78,6 +88,13 @@ function randomizeEyes(ctx){
       paintEye(s.look,side,'eyeInnerColor',inner)
       paintEye(s.look,side,'eyeInnerMix',Math.round(38+Math.random()*30))
       paintEye(s.look,side,'eyeSeed',Math.floor(Math.random()*99999))
+      if(ctx.sub==='Optics'){
+        paintEye(s.look,side,'eyeIris',Math.round(varied(s.look.eyeIris??50,35,68,.1)))
+        paintEye(s.look,side,'eyePupil',Math.round(varied(s.look.eyePupil??40,22,58,.1)))
+        paintEye(s.look,side,'eyeRing',Math.round(varied(s.look.eyeRing??55,30,85,.12)))
+        paintEye(s.look,side,'eyeWetness',Math.round(varied(s.look.eyeWetness??62,40,90,.12)))
+        paintEye(s.look,side,'eyeIrisDepth',Math.round(varied(s.look.eyeIrisDepth??55,30,85,.12)))
+      }
     }
   },'commit',{panel:true})
   return true
@@ -87,12 +104,16 @@ function randomizeHair(ctx){
   ctx.edit(s=>{
     if(ctx.sub==='Brows & lashes'){
       s.look.shade='studio'
-      s.look.browColor=pick(colors.hair)
-      s.look.browDensity=clamp(varied(s.look.browDensity??68,25,95,.12),25,95)
-      s.look.browLength=clamp(varied(s.look.browLength??0,-15,25,.12),-15,25)
+      s.look.browColor=pickOther(colors.hair,s.look.browColor)
+      s.look.browDensity=Math.round(clamp(varied(s.look.browDensity??68,25,95,.12),25,95))
+      s.look.browLength=Math.round(clamp(varied(s.look.browLength??0,-15,25,.12),-15,25))
+      s.look.browSoftness=Math.round(clamp(varied(s.look.browSoftness??0,0,60,.12),0,60))
     }else{
-      s.look.shade='studio';s.look.hair='studio';s.look.hairColor=pick(colors.hair)
-      if(s.look.groom&&s.look.groom.cut!=='custom')s.look.groom.cut=pick(Object.keys(cuts))
+      s.look.shade='studio';s.look.hair='studio';s.look.showHair=true
+      s.look.hairColor=pickOther(colors.hair,s.look.hairColor)
+      const list=activeCuts()
+      if(s.look.groom&&s.look.groom.cut!=='custom'&&list.length)
+        s.look.groom.cut=pickOther(list,s.look.groom.cut)
     }
   },'commit',{panel:true})
   return true
@@ -102,18 +123,24 @@ function randomizeDigits(ctx){
   const area=ctx.tab,kind=ctx.sub==='Pose'?'pose':'shape'
   const controls=digitControls.filter(c=>c.area===area&&c.kind===kind)
   if(!controls.length)return false
-  const preset=kind==='pose'?pick(Object.values(digitPresets).filter(p=>p.area===area))?.values:null
+  const side=ctx.side||'both'
+  const presetList=kind==='pose'?Object.values(digitPresets).filter(p=>p.area===area):[]
+  const preset=presetList.length?pick(presetList).values:null
   ctx.edit(s=>{
+    s.digits??={}
+    s.digits.left??={}
+    s.digits.right??={}
     for(const c of controls){
       const min=Number.isFinite(c.min)?c.min:-100,max=Number.isFinite(c.max)?c.max:100
       const current=s.digits.left?.[c.id]??s.digits[c.id]??0
       const value=preset?clamp(preset[c.id]??0,min,max):varied(current,min,max,.1)
-      if(ctx.side==='both'){
+      if(side==='both'){
         delete s.digits[c.id]
         s.digits.left[c.id]=value;s.digits.right[c.id]=value
-      }else s.digits[ctx.side][c.id]=value
+      }else s.digits[side][c.id]=value
     }
     if(kind==='shape'){
+      s.detail??={}
       const key=area==='Hands'?'hands':null
       if(key)s.detail[key]=varied(s.detail[key]??0,-25,25,.1)
       else for(const id of ['length','feet','instep','ankles'])s.detail[id]=varied(s.detail[id]??0,-20,20,.1)
@@ -125,11 +152,12 @@ function randomizeDigits(ctx){
 function randomizeStyle(ctx){
   if(ctx.sub==='Scene'){
     ctx.edit(s=>{
-      s.look.light=pick(Object.keys(moods))
+      s.look.light=pickOther(Object.keys(moods),s.look.light)
       s.look.lightAngle=Math.round(varied(s.look.lightAngle??0,-70,70,.16))
       s.look.keyPower=Math.round(varied(s.look.keyPower??100,55,145,.12))
       s.look.fillPower=Math.round(varied(s.look.fillPower??100,55,145,.12))
       s.look.ambientPower=Math.round(varied(s.look.ambientPower??100,65,135,.1))
+      s.look.exposure=Number(varied(s.look.exposure??0,-.6,.6,.15).toFixed(2))
       s.look.floor=true
     },'commit',{panel:true})
     return true
@@ -138,15 +166,28 @@ function randomizeStyle(ctx){
   ctx.edit(s=>{
     s.look.shade='studio'
     for(const c of controls){
-      if(c.type==='color')s.look[c.id]=pick(c.id.toLowerCase().includes('brow')?colors.hair:c.id.toLowerCase().includes('skin')?colors.skin:colors.fabric)
+      if(c.type==='color')s.look[c.id]=pickOther(c.id.toLowerCase().includes('brow')?colors.hair:c.id.toLowerCase().includes('skin')?colors.skin:colors.fabric,s.look[c.id])
       else if(c.group==='Skin'||c.group==='Lips')s.look[c.id]=Math.round(varied(s.look[c.id]??c.default,c.min,c.max,.12))
     }
-    s.look.skin=pick(colors.skin)
+    s.look.skin=pickOther(colors.skin,s.look.skin)
+    ctx.stage?.figure?.surface?.update?.(s.look)
   },'commit',{panel:true})
   return true
 }
 
 function randomizeClothing(ctx){
+  if(ctx.s.engine==='epic'&&nightLooks.length){
+    const visible=new Set((ctx.s.wardrobe?.items||[]).filter(i=>i.visible).map(i=>i.preset).filter(Boolean))
+    const current=nightLooks.find(l=>l.ids.length===visible.size&&l.ids.every(id=>visible.has(id)))
+    const chosen=pickOther(nightLooks,current)
+    const wardrobe=makeLook(chosen,ctx.runtime?.root)
+    ctx.edit(s=>{
+      wearOutfit(s,wardrobe)
+      s.look.details=Math.round(45+Math.random()*35)
+    },'commit',{panel:true})
+    ctx.clothing?.showOutfit?.()
+    return true
+  }
   const combinations=[['none','trousers','none'],['warmup','trousers','none'],['none','longskirt','none'],['none','none','scarf']]
   const [outer,bottom,head]=pick(combinations)
   ctx.edit(s=>{
@@ -160,9 +201,10 @@ function randomizeClothing(ctx){
 }
 
 function randomizePose(ctx){
-  const choices=poseChoices(ctx.body.poses).map(([id])=>id).filter(id=>id!==ctx.s.pose)
+  const choices=poseChoices(ctx.body.poses).map(([id])=>id)
   if(!choices.length)return false
-  ctx.setPose(pick(choices))
+  const next=pickOther(choices,ctx.s.pose)
+  ctx.setPose(next)
   ctx.edit(s=>{s.amount=Math.round(82+Math.random()*18);s.correctives=true},'commit',{panel:true})
   return true
 }
@@ -172,7 +214,7 @@ function randomizeDynamics(ctx){
   ctx.edit(s=>{
     const current=ctx.dynamics.settings()
     s.dynamics={...s.dynamics}
-    for(const [key,[min,max]] of Object.entries(numeric))s.dynamics[key]=Math.round(varied(current[key],min,max,.08))
+    for(const [key,[min,max]] of Object.entries(numeric))s.dynamics[key]=Math.round(varied(current[key]??(min+max)/2,min,max,.08))
   },'commit',{panel:true})
   return true
 }
@@ -184,7 +226,7 @@ export async function randomizePanel(ctx){
   if(ctx.tab==='Animation'){
     const choices=['Idle',...(ctx.motion.hasClip('Sitting')?['Sitting']:[]),...(ctx.motion.hasClip('Dance')?['Dance']:[])]
     const current=ctx.motion.id
-    const next=pick(choices.filter(id=>id!==current).length?choices.filter(id=>id!==current):choices)
+    const next=pickOther(choices,current)
     if(next!==current)await ctx.motion.selectClip(next,false)
     else{
       const options=Object.keys(routines).filter(id=>id!==ctx.motion.template)
