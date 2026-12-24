@@ -507,7 +507,19 @@ button.danger{color:#ed8a7e}button.primary.danger{background:#ae3755;color:white
 .scan-import-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 
 /* Keep the reset destination visible while scrolling through the tool panel. */
-.checkpoint{display:flex;align-items:center;gap:8px;padding:4px 10px;border-bottom:1px solid var(--line);background:var(--fill)}
+.checkpoint{display:flex;align-items:center;gap:6px;padding:4px 10px;border-bottom:1px solid var(--line);background:var(--fill);flex-wrap:wrap}
+.prompt-sculpt-backdrop{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(6,8,14,.72);backdrop-filter:blur(6px)}
+.prompt-sculpt-card{width:min(560px,100%);display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel,var(--bg));color:var(--strong);box-shadow:0 24px 64px rgba(0,0,0,.55)}
+.prompt-sculpt-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.prompt-sculpt-head h3{margin:0;font-size:15px;font-weight:600}
+.prompt-sculpt-input{width:100%;min-height:96px;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--fill);color:var(--strong);font:inherit;line-height:1.45}
+.prompt-sculpt-input:focus{outline:1px solid var(--accent);border-color:var(--accent)}
+.prompt-sculpt-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.prompt-sculpt-chips,.prompt-sculpt-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.prompt-sculpt-result{display:flex;flex-direction:column;gap:8px}
+.prompt-sculpt-summary{font-size:12px;color:var(--accent);font-weight:500}
+.prompt-sculpt-tags{display:flex;flex-wrap:wrap;gap:6px}
+.prompt-sculpt-tag{padding:3px 8px;border-radius:999px;border:1px solid var(--line);background:var(--fill);font-size:11.5px;color:var(--text,var(--strong))}
 .reset-destination{flex:1;color:var(--sub);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .checkpoint .save-point{height:24px;color:var(--strong);gap:5px}
 .checkpoint .ic{width:13px;height:13px}
