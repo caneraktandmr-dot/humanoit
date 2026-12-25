@@ -204,6 +204,17 @@ export function extractUvBounds(geometry) {
   return { minU, maxU, minV, maxV, outOfUnit, count: uv.count };
 }
 
+function isDrawableImageSource(img) {
+  if (!img || !img.width || !img.height) return false;
+  if (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement) return img.complete !== false;
+  if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) return true;
+  if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap) return true;
+  if (typeof OffscreenCanvas !== 'undefined' && img instanceof OffscreenCanvas) return true;
+  if (typeof SVGImageElement !== 'undefined' && img instanceof SVGImageElement) return true;
+  if (typeof VideoFrame !== 'undefined' && img instanceof VideoFrame) return true;
+  return false;
+}
+
 export function renderUvLayout(canvas, mesh, options = {}) {
   if (!canvas || !mesh?.geometry) return { drawnTriangles: 0, totalTriangles: 0, bounds: null };
   const g = mesh.geometry;
@@ -232,11 +243,15 @@ export function renderUvLayout(canvas, mesh, options = {}) {
   if (options.showTexture) {
     const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     const img = mat?.map?.image;
-    if (img && img.width && img.height) {
-      ctx2d.save();
-      ctx2d.globalAlpha = 0.45;
-      ctx2d.drawImage(img, offsetX, offsetY, drawSize, drawSize);
-      ctx2d.restore();
+    if (isDrawableImageSource(img)) {
+      try {
+        ctx2d.save();
+        ctx2d.globalAlpha = 0.45;
+        ctx2d.drawImage(img, offsetX, offsetY, drawSize, drawSize);
+        ctx2d.restore();
+      } catch {
+        ctx2d.restore();
+      }
     }
   }
 

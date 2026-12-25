@@ -37,13 +37,6 @@ import {
   saveRecipe
 } from './studio-extensions.js'
 import {
-  generateCharacterReply,
-  loadLlmConfig,
-  saveLlmConfig,
-  speakReply,
-  stopSpeaking
-} from './character-chat.js'
-import {
   RENDER_MODES,
   applyInspectionMode,
   getInspectionState,
@@ -201,7 +194,7 @@ const EXTRA_LABELS={
   }
 }
 
-const tabOrder=['profile','harmony','compare','image','lineup','recipes','chat','inspector','ai3d','connections','visual','interact','culture','bridge']
+const tabOrder=['profile','harmony','compare','image','lineup','recipes','inspector','ai3d','connections','visual','interact','culture','bridge']
 
 export function openStudioDialog(ctx,initialTab='profile'){
   document.querySelector('.studio-suite-backdrop')?.remove()
@@ -216,7 +209,6 @@ export function openStudioDialog(ctx,initialTab='profile'){
   let aiStatusText=''
   let aiStatusOk=false
   const aiDraftParams={}
-  const chatHistory=[]
 
   const backdrop=div('prompt-sculpt-backdrop studio-suite-backdrop')
   const card=attr(div('prompt-sculpt-card studio-suite-card'),{
@@ -224,7 +216,7 @@ export function openStudioDialog(ctx,initialTab='profile'){
     'aria-modal':'true',
     'aria-label':'Character Studio'
   })
-  const close=()=>{stopSpeaking(ctx);backdrop.remove();window.removeEventListener('keydown',onKey)}
+  const close=()=>{backdrop.remove();window.removeEventListener('keydown',onKey)}
   backdrop.onclick=e=>{if(e.target===backdrop)close()}
   const onKey=e=>{if(e.key==='Escape')close()}
   window.addEventListener('keydown',onKey)
@@ -615,7 +607,7 @@ export function openStudioDialog(ctx,initialTab='profile'){
       },'RotateCcw','link')
     )
 
-    const twoSideToggle=attr(h('input'),{type:'checkbox',checked:current.doubleSided?'':null})
+    const twoSideToggle=attr(h('input'),{type:'checkbox'})
     twoSideToggle.checked=Boolean(current.doubleSided)
     twoSideToggle.onchange=()=>applyMode(current.mode,twoSideToggle.checked)
     const twoSideRow=h('label','studio-inspector-check',twoSideToggle,span('',ext.inspectorDouble))
@@ -917,20 +909,24 @@ export function openStudioDialog(ctx,initialTab='profile'){
       button(tabLabel(id),()=>{activeTab=id;render()},'','studio-tab'+(activeTab===id?' active':''))
     ))
 
-    const content=activeTab==='profile'?renderProfile(copy,profile,lang)
-      :activeTab==='harmony'?renderHarmony(copy)
-      :activeTab==='compare'?renderCompare(copy,ext)
-      :activeTab==='image'?renderImage(copy,ext)
-      :activeTab==='lineup'?renderLineup(copy,ext)
-      :activeTab==='recipes'?renderRecipes(copy,ext)
-      :activeTab==='chat'?renderChat(copy,ext,lang)
-      :activeTab==='inspector'?renderInspector(copy,ext,lang)
-      :activeTab==='ai3d'?renderAi3d(copy,ext,profile,lang)
-      :activeTab==='connections'?renderConnections(copy,profile,lang)
-      :activeTab==='visual'?renderVisual(copy,profile,lang)
-      :activeTab==='interact'?renderInteract(copy,profile,lang)
-      :activeTab==='culture'?renderCulture(copy,ext,profile,lang)
-      :renderBridge(copy,ext)
+    let content
+    try{
+      content=activeTab==='profile'?renderProfile(copy,profile,lang)
+        :activeTab==='harmony'?renderHarmony(copy)
+        :activeTab==='compare'?renderCompare(copy,ext)
+        :activeTab==='image'?renderImage(copy,ext)
+        :activeTab==='lineup'?renderLineup(copy,ext)
+        :activeTab==='recipes'?renderRecipes(copy,ext)
+        :activeTab==='inspector'?renderInspector(copy,ext,lang)
+        :activeTab==='ai3d'?renderAi3d(copy,ext,profile,lang)
+        :activeTab==='connections'?renderConnections(copy,profile,lang)
+        :activeTab==='visual'?renderVisual(copy,profile,lang)
+        :activeTab==='interact'?renderInteract(copy,profile,lang)
+        :activeTab==='culture'?renderCulture(copy,ext,profile,lang)
+        :renderBridge(copy,ext)
+    }catch(err){
+      content=div('studio-section',info(`${err?.message||'Bilinmeyen hata'}`))
+    }
     body.replaceChildren(content)
     toast.textContent=notice
     toast.hidden=!notice

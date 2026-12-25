@@ -21,9 +21,9 @@ import {crops} from '../studio/view.js'
 import {bodyParams,bodyBlend,customBody,surveyPanel} from './body-panel.js'
 import {partsPanel,posePanel,stylePanel} from './parts.js'
 import {headPanel} from './face-panel.js'
-import {randomizePanel} from './randomize-panel.js'
 import {openPromptDialog} from './prompt-dialog.js'
 import {openStudioDialog} from './character-studio-dialog.js'
+import {mountCharacterChatWidget} from './character-chat-widget.js'
 export function pages(ctx){
   const epic=ctx.s.engine==='epic'
   return {
@@ -109,6 +109,7 @@ export function shell(ctx){
   const {finder,references,bar}=preview
   shade.onclick=()=>ctx.drawer(null)
   root.replaceChildren(header,layout)
+  ctx.chatWidget=mountCharacterChatWidget(ctx)
   new ResizeObserver(()=>{
     pressed(drawer,gallery.offsetWidth>0)
     pressed(props,inspector.root.offsetWidth>0)
@@ -149,10 +150,9 @@ export function shell(ctx){
     const destination=span('reset-destination')
     const all=button('Reset all',()=>ctx.resetPart(true),'RotateCcw','link reset-all')
     const savePoint=button('Save',()=>ctx.files.save(),'Save','secondary small save-point','Save the project and set a new reset point (⌘S)')
-    const promptBtn=button('Prompt',()=>openPromptDialog(ctx),'Sparkles','secondary small prompt-panel','Shape the entire character from a detailed Turkish or English prompt. Undo restores the previous design.')
+    const promptBtn=button('Prompt',()=>openPromptDialog(ctx),'Sparkles','secondary small prompt-panel','Shape the character from a prompt or create a balanced random variation. Undo restores the previous design.')
     const studioBtn=button('Studio',()=>openStudioDialog(ctx),'SlidersHorizontal','secondary small studio-panel','Open Character Studio: profile, smart harmony, connections, visuals, interactions, and language/culture context.')
-    const randomize=button('Randomize',()=>randomizePanel(ctx).catch(e=>ctx.error(e)),'Sparkles','secondary small randomize-panel','Create a balanced variation for this panel. Undo restores the previous design.')
-    const checkpoint=div('checkpoint',destination,all,promptBtn,studioBtn,randomize,savePoint)
+    const checkpoint=div('checkpoint',destination,all,promptBtn,studioBtn,savePoint)
     let previous,previousId
     ctx.watch(()=>{
       const point=ctx.origin

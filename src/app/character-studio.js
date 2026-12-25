@@ -318,10 +318,15 @@ function luminance(hex){
 
 function getMetric(ctx,keywords){
   const controls=(ctx.body?.controls||[]).filter(c=>c.metric&&!c.diagnostic)
-  const control=controls.find(c=>{
-    const hay=lower(`${c.id} ${c.label||''}`)
-    return keywords.some(k=>hay.includes(k))
-  })
+  const keys=keywords.map(k=>lower(k))
+  // Prefer exact id match first (e.g. 'hip' over 'high_hip', 'waist' over 'neck_to_waist').
+  const control=controls.find(c=>keys.includes(lower(c.id)))
+    ||controls.find(c=>keys.includes(lower(c.label||'')))
+    ||controls.find(c=>{
+      const hay=lower(`${c.id} ${c.label||''}`)
+      if(/high[_\s-]?hip|neck[_\s-]?to[_\s-]?waist|waist[_\s-]?to/.test(hay))return false
+      return keys.some(k=>hay.includes(k))
+    })
   if(!control)return null
   const value=ctx.s.targets?.[control.id]??(ctx.model?.creatorValues||ctx.model?.values)?.[control.id]
   return {control,value:Number.isFinite(value)?value:null}

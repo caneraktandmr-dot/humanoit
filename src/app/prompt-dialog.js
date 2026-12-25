@@ -1,4 +1,5 @@
 import {applyCharacterPrompt} from './prompt-sculpt.js'
+import {randomizePanel} from './randomize-panel.js'
 import {attr,button,div,h,info,span} from './ui.js'
 
 const examples=[
@@ -36,6 +37,15 @@ export function openPromptDialog(ctx){
     finally{applyBtn.disabled=false}
   },'Sparkles','primary')
 
+  const randomizeBtn=button('Rastgele',async()=>{
+    randomizeBtn.disabled=true
+    try{
+      await randomizePanel(ctx)
+      result.replaceChildren(div('prompt-sculpt-summary',`Rastgele varyasyon uygulandı (${ctx.tab||'aktif panel'}). Geri almak için Undo (Ctrl+Z).`))
+    }catch(e){ctx.error(e)}
+    finally{randomizeBtn.disabled=false}
+  },'Sparkles','secondary small','Aktif panel için dengeli bir rastgele varyasyon üretir.')
+
   const chips=div('prompt-sculpt-chips',...examples.map((text,i)=>
     button(`Örnek ${i+1}`,()=>{input.value=text;input.focus()},'','secondary small')
   ))
@@ -44,7 +54,7 @@ export function openPromptDialog(ctx){
     div('prompt-sculpt-head',h('h3','','Prompt ile şekillendir'),button('Kapat',close,'X','link')),
     status,
     input,
-    div('prompt-sculpt-actions',chips,div('prompt-sculpt-buttons',button('Temizle',()=>{input.value='';result.replaceChildren();input.focus()},'','secondary small'),applyBtn)),
+    div('prompt-sculpt-actions',chips,div('prompt-sculpt-buttons',randomizeBtn,button('Temizle',()=>{input.value='';result.replaceChildren();input.focus()},'','secondary small'),applyBtn)),
     result
   )
   backdrop.append(card)
