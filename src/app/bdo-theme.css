@@ -363,6 +363,13 @@ input[type="range"]::-webkit-slider-thumb {
 .bdo-swatch.silver { background: #c6d7f2; }
 .bdo-swatch.crimson { background: #eb8c96; }
 
+.bdo-theme-picker {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 /* Cinematic Photo Mode: smoothly fade editor chrome */
 .topbar,
 .gallery,
@@ -493,4 +500,53 @@ input[type="range"]::-webkit-slider-thumb {
 :root[data-bdo-photo="on"] .bdo-pose-panel {
   opacity: 0;
   pointer-events: none;
+}
+
+.bdo-pose-search {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.bdo-pose-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--pg-border-2);
+  background: var(--pg-sunken);
+  color: var(--pg-text);
+  font-size: 11px;
+}
+
+.bdo-pose-status {
+  font-size: 10.5px;
+  color: var(--pg-text-2);
+  margin-bottom: 8px;
+}
+
+.bdo-pose-card-remote {
+  padding: 6px;
+}
+
+.bdo-pose-remote-img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  border-radius: 5px;
+  background: #0b0e14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bdo-pose-ref-link {
+  font-size: 10px;
+  color: var(--pg-accent-2);
+  text-decoration: none;
+  margin-top: 2px;
+}
+
+.bdo-pose-ref-link:hover {
+  text-decoration: underline;
 }

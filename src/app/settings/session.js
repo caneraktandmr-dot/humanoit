@@ -1,3 +1,4 @@
+import {applyBdoTheme,readBdoTheme} from '../bdo-theme.js'
 import {applyLanguage,currentLanguage} from '../i18n/editor-locale.js'
 import {loadLocale} from '../i18n/locales.js'
 import {currentCompanion} from '../../platform/companion.js'
@@ -9,6 +10,7 @@ import {fillPipeline} from '../../studio/preview-pipelines.js'
 export function settingsSession(ctx){
   const browser={
     language:currentLanguage(),
+    bdoTheme:readBdoTheme(),
     hideResearchHair:preference('hideResearchHair'),
     toolsCollapsed:ctx.dom.gallery.classList.contains('collapsed'),
     toolsleftWidth:pref('toolsleftWidth',0),propertiesrightWidth:pref('propertiesrightWidth',0),
@@ -35,10 +37,16 @@ export function settingsSession(ctx){
     if(key==='studioOnePiece'||key==='baseLayerColor'){
       previewed=true
       preview(draft)
+    }else if(key==='bdoTheme'){
+      previewed=true
+      applyBdoTheme(value,false)
     }
   }
   function cancel(){
-    if(previewed)preview(initial)
+    if(previewed){
+      preview(initial)
+      applyBdoTheme(initial.bdoTheme,false)
+    }
   }
   async function save(saveKeys){
     // Fetch the catalog before committing any browser preferences or API keys.
@@ -58,6 +66,7 @@ export function settingsSession(ctx){
       }
     })
     if(language)applyLanguage(language)
+    if(dirty('bdoTheme'))applyBdoTheme(draft.bdoTheme,true)
     previewed=false
     // Only project edits participate in character Undo and Save project.
     const ranges=dirty('ranges'),camera=dirty('camera'),renderer=dirty('fill')

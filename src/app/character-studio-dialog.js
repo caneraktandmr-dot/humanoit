@@ -43,6 +43,27 @@ import {
   speakReply,
   stopSpeaking
 } from './character-chat.js'
+import {
+  RENDER_MODES,
+  applyInspectionMode,
+  getInspectionState,
+  inspectFigureMeshes,
+  renderUvLayout,
+  resetInspectionMode
+} from './mesh-inspector.js'
+import {
+  AI_WORKFLOWS,
+  defaultParamsForWorkflow,
+  enqueueAiJob,
+  getAiWorkflow,
+  listAiJobs,
+  loadAi3dConfig,
+  pingAi3dBackend,
+  removeAiJob,
+  saveAi3dConfig,
+  submitAiJobToBackend,
+  updateAiJobStatus
+} from './ai-3d-lab.js'
 import {applyUiLocale} from './locale-tr.js'
 import {applyCharacterPrompt} from './prompt-sculpt.js'
 import {attr,button,div,download,h,info,span} from './ui.js'
@@ -54,6 +75,8 @@ const EXTRA_LABELS={
     lineup:'Lineup',
     recipes:'Tarifler',
     chat:'Konuştur',
+    inspector:'Mesh & UV',
+    ai3d:'AI 3D',
     bridge:'Köprü & Kart',
     saveA:'A olarak kaydet',
     saveB:'B olarak kaydet',
@@ -80,6 +103,25 @@ const EXTRA_LABELS={
     llmModel:'Model',
     llmKey:'API Anahtarı (yerel)',
     llmSave:'Ayarları kaydet',
+    inspectorHint:'Open3DStudio’dan uyarlanan görünüm modları (Kil, Tel Kafes, Parça Renk, Çift Taraflı) ve canlı UV harita inceleyici.',
+    inspectorDouble:'Çift taraflı yüzey (Two-Sided)',
+    inspectorReset:'Orijinale dön',
+    inspectorUvMesh:'UV Mesh seçimi',
+    inspectorUvTex:'Dokuyu arkaya çiz',
+    inspectorUvSave:'UV PNG indir',
+    inspectorNoMesh:'Yüklü karakter mesh’i bulunamadı.',
+    inspectorNoUv:'Bu mesh’te UV koordinatı bulunmuyor.',
+    ai3dHint:'Open3DStudio’daki 8 AI iş akışı için ayrı hazırlık bölümü. Yerel kuyruğa iş ekleyebilir, JSON çıktısını alabilir veya 3DAIGC-API sunucun hazır olduğunda doğrudan gönderebilirsin.',
+    ai3dBackend:'3DAIGC-API Endpoint',
+    ai3dKey:'API Anahtarı (isteğe bağlı)',
+    ai3dSave:'Bağlantıyı kaydet',
+    ai3dTest:'Bağlantıyı test et',
+    ai3dQueueAdd:'Kuyruğa ekle',
+    ai3dSend:'API’ye gönder',
+    ai3dCopyJson:'JSON kopyala',
+    ai3dQueueTitle:'İş Kuyruğu / Geçmiş',
+    ai3dQueueEmpty:'Henüz kuyruğa eklenmiş AI işi yok.',
+    ai3dOffline:'Yerel taslak modu (backend bağlı değil)',
     formaTitle:'Forma → Humanoit JSON köprüsü',
     formaHint:'Forma referans JSON’unu yapıştır veya dosya seç; poz, ışık, kamera açısı ve etiketler otomatik aktarılır.',
     formaApply:'Forma JSON aktar',
@@ -98,6 +140,8 @@ const EXTRA_LABELS={
     lineup:'Lineup',
     recipes:'Recipes',
     chat:'Talk (LLM)',
+    inspector:'Mesh & UV',
+    ai3d:'AI 3D',
     bridge:'Bridge & Card',
     saveA:'Save to A',
     saveB:'Save to B',
@@ -124,6 +168,25 @@ const EXTRA_LABELS={
     llmModel:'Model',
     llmKey:'API Key (local)',
     llmSave:'Save settings',
+    inspectorHint:'Inspection modes adapted from Open3DStudio (Solid, Wireframe, Part Colors, Two-Sided) plus a live UV layout viewer.',
+    inspectorDouble:'Two-sided rendering',
+    inspectorReset:'Reset to rendered',
+    inspectorUvMesh:'UV Mesh selection',
+    inspectorUvTex:'Overlay diffuse texture',
+    inspectorUvSave:'Download UV PNG',
+    inspectorNoMesh:'No loaded character mesh found.',
+    inspectorNoUv:'This mesh has no UV coordinates.',
+    ai3dHint:'Dedicated staging section for all 8 Open3DStudio AI workflows. Queue jobs offline, copy payloads, or dispatch directly once your 3DAIGC-API backend is running.',
+    ai3dBackend:'3DAIGC-API Endpoint',
+    ai3dKey:'API Key (optional)',
+    ai3dSave:'Save connection',
+    ai3dTest:'Test connection',
+    ai3dQueueAdd:'Add to queue',
+    ai3dSend:'Send to API',
+    ai3dCopyJson:'Copy JSON',
+    ai3dQueueTitle:'Job Queue / History',
+    ai3dQueueEmpty:'No AI jobs queued yet.',
+    ai3dOffline:'Local draft mode (backend disconnected)',
     formaTitle:'Forma → Humanoit JSON bridge',
     formaHint:'Paste a Forma reference JSON or choose a file to apply pose, lighting, angle, and tags.',
     formaApply:'Import Forma JSON',
@@ -138,7 +201,7 @@ const EXTRA_LABELS={
   }
 }
 
-const tabOrder=['profile','harmony','compare','image','lineup','recipes','chat','connections','visual','interact','culture','bridge']
+const tabOrder=['profile','harmony','compare','image','lineup','recipes','chat','inspector','ai3d','connections','visual','interact','culture','bridge']
 
 export function openStudioDialog(ctx,initialTab='profile'){
   document.querySelector('.studio-suite-backdrop')?.remove()
@@ -146,6 +209,13 @@ export function openStudioDialog(ctx,initialTab='profile'){
   let notice=''
   let lastPalette=null
   let lineupItems=null
+  let inspectorMeshIndex=0
+  let inspectorUvZoom=1
+  let inspectorShowTexture=true
+  let aiWorkflowId=AI_WORKFLOWS[0].id
+  let aiStatusText=''
+  let aiStatusOk=false
+  const aiDraftParams={}
   const chatHistory=[]
 
   const backdrop=div('prompt-sculpt-backdrop studio-suite-backdrop')
@@ -519,6 +589,256 @@ export function openStudioDialog(ctx,initialTab='profile'){
     return div('studio-section',info(copy.cultureHint),langBar,uiLangBar,grid)
   }
 
+  function renderInspector(copy,ext,lang){
+    const root=ctx.stage?.figure?.group||null
+    const stats=inspectFigureMeshes(root)
+    const current=getInspectionState(root)
+
+    if(!stats.meshCount){
+      return div('studio-section',span('studio-label',ext.inspector),info(ext.inspectorHint),info(ext.inspectorNoMesh))
+    }
+
+    const applyMode=(mode,doubleSided)=>{
+      applyInspectionMode(root,{mode,doubleSided})
+      ctx.stage?.render?.()
+      render()
+    }
+
+    const modeRow=div('studio-actions',
+      ...RENDER_MODES.map(m=>
+        button(m[lang]||m.en,()=>applyMode(m.id,current.doubleSided),'',current.mode===m.id?'primary small':'secondary small')
+      ),
+      button(ext.inspectorReset,()=>{
+        resetInspectionMode(root)
+        ctx.stage?.render?.()
+        render()
+      },'RotateCcw','link')
+    )
+
+    const twoSideToggle=attr(h('input'),{type:'checkbox',checked:current.doubleSided?'':null})
+    twoSideToggle.checked=Boolean(current.doubleSided)
+    twoSideToggle.onchange=()=>applyMode(current.mode,twoSideToggle.checked)
+    const twoSideRow=h('label','studio-inspector-check',twoSideToggle,span('',ext.inspectorDouble))
+
+    const statGrid=div('studio-inspector-stats',
+      div('studio-inspector-stat',span('','Mesh'),h('strong','',String(stats.meshCount))),
+      div('studio-inspector-stat',span('','Vertex'),h('strong','',stats.totalVertices.toLocaleString())),
+      div('studio-inspector-stat',span('','Triangle'),h('strong','',stats.totalTriangles.toLocaleString())),
+      div('studio-inspector-stat',span('','UV Mesh'),h('strong','',`${stats.uvMeshes}/${stats.meshCount}`))
+    )
+
+    const uvItems=stats.items.filter(item=>item.hasUv)
+    const safeIdx=Math.min(Math.max(0,inspectorMeshIndex),Math.max(0,uvItems.length-1))
+    const selectedItem=uvItems[safeIdx]||null
+
+    const meshSelect=attr(h('select','studio-input'),{'aria-label':ext.inspectorUvMesh})
+    uvItems.forEach((item,i)=>{
+      const opt=h('option','',`${item.name} (${item.triangles.toLocaleString()} △)`)
+      opt.value=String(i)
+      if(i===safeIdx)opt.selected=true
+      meshSelect.append(opt)
+    })
+
+    const uvCanvas=attr(h('canvas','studio-uv-canvas'),{width:420,height:420})
+    const uvMeta=info('')
+
+    const drawUv=()=>{
+      if(!selectedItem){
+        uvMeta.textContent=ext.inspectorNoUv
+        return
+      }
+      const res=renderUvLayout(uvCanvas,selectedItem.mesh,{
+        size:420,
+        zoom:inspectorUvZoom,
+        showTexture:inspectorShowTexture
+      })
+      const bounds=res.bounds
+      const range=bounds
+        ? `U:[${bounds.minU.toFixed(2)}..${bounds.maxU.toFixed(2)}] V:[${bounds.minV.toFixed(2)}..${bounds.maxV.toFixed(2)}]${bounds.outOfUnit?' (0..1 dışı)':''}`
+        : ''
+      uvMeta.textContent=`${res.drawnTriangles.toLocaleString()} / ${res.totalTriangles.toLocaleString()} △ ${res.sampled?'(örneklem) ':''}${range}`.trim()
+    }
+
+    meshSelect.onchange=()=>{
+      inspectorMeshIndex=Number(meshSelect.value)||0
+      render()
+    }
+
+    const texCheck=attr(h('input'),{type:'checkbox'})
+    texCheck.checked=inspectorShowTexture
+    texCheck.onchange=()=>{
+      inspectorShowTexture=texCheck.checked
+      drawUv()
+    }
+
+    const uvControls=div('studio-actions',
+      button('−',()=>{inspectorUvZoom=Math.max(0.5,inspectorUvZoom-0.25);drawUv()},'','secondary small'),
+      button(`${Math.round(inspectorUvZoom*100)}%`,()=>{inspectorUvZoom=1;render()},'','secondary small'),
+      button('+',()=>{inspectorUvZoom=Math.min(4,inspectorUvZoom+0.25);drawUv()},'','secondary small'),
+      button(ext.inspectorUvSave,()=>{
+        if(!selectedItem)return
+        const url=uvCanvas.toDataURL('image/png')
+        const a=h('a')
+        a.href=url
+        a.download=`${(selectedItem.name||'mesh').replace(/[^a-z0-9_-]+/gi,'-')}-uv.png`
+        a.click()
+      },'Download','secondary small')
+    )
+
+    drawUv()
+
+    return div('studio-section',
+      span('studio-label',ext.inspector),
+      info(ext.inspectorHint),
+      modeRow,
+      twoSideRow,
+      statGrid,
+      ...(uvItems.length
+        ? [
+            span('studio-label',ext.inspectorUvMesh),
+            meshSelect,
+            h('label','studio-inspector-check',texCheck,span('',ext.inspectorUvTex)),
+            uvControls,
+            uvCanvas,
+            uvMeta
+          ]
+        : [info(ext.inspectorNoUv)])
+    )
+  }
+
+  function renderAi3d(copy,ext,profile,lang){
+    const cfg=loadAi3dConfig()
+    const wf=getAiWorkflow(aiWorkflowId)
+    if(!aiDraftParams[wf.id])aiDraftParams[wf.id]=defaultParamsForWorkflow(wf.id)
+    const params=aiDraftParams[wf.id]
+
+    const wfChips=div('studio-ai-chips',
+      ...AI_WORKFLOWS.map(item=>
+        button(item[lang]||item.en,()=>{aiWorkflowId=item.id;render()},'',item.id===wf.id?'primary small':'secondary small')
+      )
+    )
+
+    const fieldNodes=wf.fields.map(f=>{
+      if(f.type==='select'){
+        const sel=attr(h('select','studio-input'),{'aria-label':f.label})
+        for(const optVal of f.options){
+          const opt=h('option','',optVal)
+          opt.value=optVal
+          if(String(params[f.key])===optVal)opt.selected=true
+          sel.append(opt)
+        }
+        sel.onchange=()=>{params[f.key]=sel.value}
+        return div('studio-ai-field',span('studio-label',f.label),sel)
+      }
+      if(f.type==='textarea'){
+        const ta=attr(h('textarea','studio-textarea'),{rows:2,placeholder:f.label,'aria-label':f.label})
+        ta.value=String(params[f.key]??'')
+        ta.oninput=()=>{params[f.key]=ta.value}
+        return div('studio-ai-field',span('studio-label',f.label),ta)
+      }
+      if(f.type==='checkbox'){
+        const cb=attr(h('input'),{type:'checkbox'})
+        cb.checked=Boolean(params[f.key])
+        cb.onchange=()=>{params[f.key]=cb.checked}
+        return h('label','studio-inspector-check',cb,span('',f.label))
+      }
+      const inp=attr(h('input','studio-input'),{
+        type:f.type==='number'?'number':'text',
+        value:String(params[f.key]??''),
+        'aria-label':f.label
+      })
+      if(f.min!==undefined)inp.min=String(f.min)
+      if(f.max!==undefined)inp.max=String(f.max)
+      if(f.step!==undefined)inp.step=String(f.step)
+      inp.oninput=()=>{params[f.key]=f.type==='number'?Number(inp.value):inp.value}
+      return div('studio-ai-field',span('studio-label',f.label),inp)
+    })
+
+    const endpointInput=attr(h('input','studio-input'),{type:'url',value:cfg.endpoint,placeholder:'http://localhost:7842','aria-label':ext.ai3dBackend})
+    const keyInput=attr(h('input','studio-input'),{type:'password',value:cfg.apiKey,placeholder:'(optional)','aria-label':ext.ai3dKey})
+
+    const statusBadge=span('studio-ai-badge'+(aiStatusOk?' ok':''),aiStatusText||ext.ai3dOffline)
+
+    const jobs=listAiJobs()
+    const queueList=jobs.length
+      ? div('studio-ai-queue',...jobs.map(job=>
+          div('studio-ai-job',
+            div('studio-ai-job-head',
+              h('strong','',job.title),
+              span('studio-ai-job-status',job.status)
+            ),
+            info(`${job.endpoint} · ${job.characterName}${job.note?' · '+job.note:''}`),
+            div('studio-actions',
+              button(ext.ai3dSend,async()=>{
+                const liveCfg=saveAi3dConfig({endpoint:endpointInput.value,apiKey:keyInput.value})
+                try{
+                  const res=await submitAiJobToBackend(job,liveCfg)
+                  updateAiJobStatus(job.id,'submitted',res.taskId||res.id||'OK')
+                  flash(`${copy.applied}: ${job.title}`)
+                }catch(err){
+                  updateAiJobStatus(job.id,'error',err.message)
+                  flash(err.message)
+                }
+                render()
+              },'Sparkles','secondary small'),
+              button(ext.ai3dCopyJson,async()=>{
+                const text=JSON.stringify({workflow:job.workflowId,endpoint:job.endpoint,params:job.params},null,2)
+                try{await navigator.clipboard?.writeText(text);flash(`${copy.applied}: JSON`)}
+                catch{flash(text.slice(0,120))}
+              },'Copy','link'),
+              button('Sil',()=>{removeAiJob(job.id);render()},'Trash2','link')
+            )
+          )
+        ))
+      : info(ext.ai3dQueueEmpty)
+
+    return div('studio-section',
+      span('studio-label',ext.ai3d),
+      info(ext.ai3dHint),
+      statusBadge,
+      wfChips,
+      div('studio-ai-card',
+        h('strong','',`${wf[lang]||wf.en} (${wf.endpoint})`),
+        info(lang==='en'?wf.descEn:wf.descTr),
+        ...fieldNodes,
+        div('studio-actions',
+          button(ext.ai3dQueueAdd,()=>{
+            enqueueAiJob(wf.id,{...params},{characterName:profile.name||'Character'})
+            flash(`${copy.applied}: ${wf[lang]||wf.en}`)
+            render()
+          },'Plus','primary small'),
+          button(ext.ai3dCopyJson,async()=>{
+            const text=JSON.stringify({workflow:wf.id,endpoint:wf.endpoint,params},null,2)
+            try{await navigator.clipboard?.writeText(text);flash(`${copy.applied}: JSON`)}
+            catch{flash(text.slice(0,120))}
+          },'Copy','secondary small')
+        )
+      ),
+      div('studio-ai-card',
+        span('studio-label',ext.ai3dBackend),
+        endpointInput,
+        span('studio-label',ext.ai3dKey),
+        keyInput,
+        div('studio-actions',
+          button(ext.ai3dSave,()=>{
+            saveAi3dConfig({endpoint:endpointInput.value,apiKey:keyInput.value})
+            flash(`${copy.applied}: ${ext.ai3dBackend}`)
+          },'Save','secondary small'),
+          button(ext.ai3dTest,async()=>{
+            const saved=saveAi3dConfig({endpoint:endpointInput.value,apiKey:keyInput.value})
+            const res=await pingAi3dBackend(saved)
+            aiStatusOk=res.ok
+            aiStatusText=res.message
+            flash(res.message)
+            render()
+          },'RefreshCw','secondary small')
+        )
+      ),
+      span('studio-label',ext.ai3dQueueTitle),
+      queueList
+    )
+  }
+
   function renderBridge(copy,ext){
     const jsonInput=attr(h('textarea','prompt-sculpt-input studio-notes'),{
       rows:4,
@@ -604,6 +924,8 @@ export function openStudioDialog(ctx,initialTab='profile'){
       :activeTab==='lineup'?renderLineup(copy,ext)
       :activeTab==='recipes'?renderRecipes(copy,ext)
       :activeTab==='chat'?renderChat(copy,ext,lang)
+      :activeTab==='inspector'?renderInspector(copy,ext,lang)
+      :activeTab==='ai3d'?renderAi3d(copy,ext,profile,lang)
       :activeTab==='connections'?renderConnections(copy,profile,lang)
       :activeTab==='visual'?renderVisual(copy,profile,lang)
       :activeTab==='interact'?renderInteract(copy,profile,lang)

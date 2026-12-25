@@ -1,3 +1,4 @@
+import {BDO_THEMES} from '../bdo-theme.js'
 import {packagesPage} from './packages.js'
 import {locales} from '../i18n/locales.js'
 import {attr,button,choose,div,fmt,h,info,pressed,select,span,titleRow,toggle} from '../ui.js'
@@ -40,8 +41,24 @@ function editor(ctx,draft,change){
   reset.disabled=!draft.toolsleftWidth&&!draft.propertiesrightWidth
   const languagePicker=select('Language',locales.map(locale=>[locale.id,locale.label]),draft.language,value=>change('language',value))
   languagePicker.querySelector('select').translate=false
+  const themeButtons=div('bdo-theme-picker')
+  themeButtons.setAttribute('role','group')
+  themeButtons.setAttribute('aria-label','Tema')
+  const refreshTheme=()=>{
+    for(const btn of themeButtons.children)pressed(btn,btn.dataset.theme===draft.bdoTheme)
+  }
+  for(const theme of BDO_THEMES){
+    const btn=attr(h('button','bdo-shell-btn'),{type:'button','data-theme':theme.id,'aria-pressed':String(theme.id===draft.bdoTheme)})
+    btn.append(span('bdo-swatch '+theme.id),span('',theme.label))
+    btn.addEventListener('click',()=>{
+      change('bdoTheme',theme.id)
+      refreshTheme()
+    })
+    themeButtons.append(btn)
+  }
   return div('settings-editor',h('h3','','Measurement units'),buttons,sample,
     option('Language',languagePicker,'Interface language for the editor. Saved in this browser.'),
+    option('Tema',themeButtons,'Editör vurgu ve arayüz renk teması. Bu tarayıcıda kaydedilir.'),
     check('Show slider limits',draft.showEnds,v=>change('showEnds',v),
       'Show minimum and maximum values below body sliders.'),
     option('Workspace',reset,'Character editor and Properties panels.'),
@@ -133,7 +150,7 @@ export function settingsPages(ctx,session,integrations,changed){
   const size=(key,label,choices)=>select(label,choices,draft[key],v=>change(key,+v))
   return [
     {title:'General',icon:'SlidersHorizontal',pages:[
-      {id:'editor',title:'Editor',fields:['language','units','showEnds','toolsCollapsed','toolsleftWidth','propertiesrightWidth'],aliases:'measurements cm mm in inches centimeters millimeters range limits',
+      {id:'editor',title:'Editor',fields:['language','bdoTheme','units','showEnds','toolsCollapsed','toolsleftWidth','propertiesrightWidth'],aliases:'measurements cm mm in inches centimeters millimeters range limits theme tema obsidyen altin altın gumus gümüş gece kizil kızıl safak şafak',
         content:editor(ctx,draft,change)},
       epic&&{id:'ranges',title:'Body ranges',fields:['ranges'],project:true,aliases:'pins bounds',
         content:bodyRanges(draft,change)}
