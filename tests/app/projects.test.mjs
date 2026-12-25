@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
-import {mkdtemp,readFile,readdir,rm,stat,symlink,writeFile} from 'node:fs/promises'
+import {chmod,mkdtemp,readFile,readdir,rm,stat,symlink,utimes,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {zipSync,strToU8} from 'fflate'
@@ -48,6 +49,44 @@ test('workspace supports legacy projects, embedded previews and exact portable b
   assert.deepEqual(new Uint8Array(await (await get(file,'&thumbnail=1')).arrayBuffer()),preview)
   assert.equal((await save('Sample.forma',body)).status,400)
 })
+test('repeated saves tolerate metadata changes on the same unchanged project',async t=>{
+  if(process.platform==='win32')return t.skip('POSIX file mode change')
+  const {dir,get,save}=await fixture(t)
+  const file='Revisions.humanoit',path=join(dir,file)
+  await save(file,bundle('original'))
+  let version=(await get(file)).headers.get('X-Project-Version')
+  for(const name of ['first','second','third']){
+    // Simulate a background metadata write after open or after Save.
+    const before=await stat(path,{bigint:true})
+    await chmod(path,0o640)
+    await chmod(path,0o600)
+    const after=await stat(path,{bigint:true})
+    assert.equal(after.mtimeNs,before.mtimeNs)
+    const res=await save(file,bundle(name),version)
+    assert.equal(res.status,200)
+    version=(await res.json()).version
+  }
+  const external=bundle('other')
+  await writeFile(path,external)
+  assert.equal((await save(file,bundle('fourth'),version)).status,409)
+  assert.deepEqual(new Uint8Array(await readFile(path)),external)
+})
+
+test('same-sized external edits with a restored mtime still conflict',async t=>{
+  const {dir,get,save}=await fixture(t)
+  const file='External.humanoit',path=join(dir,file),body=bundle('first')
+  const time=new Date('2026-01-01T00:00:00Z')
+  await writeFile(path,body)
+  await utimes(path,time,time)
+  const version=(await get(file)).headers.get('X-Project-Version')
+  const changed=body.slice()
+  changed[changed.length-1]^=1
+  await writeFile(path,changed)
+  await utimes(path,time,time)
+  assert.equal((await save(file,bundle('second'),version)).status,409)
+  assert.deepEqual(new Uint8Array(await readFile(path)),changed)
+})
+
 test('a stale tab, duplicate name or broken bundle cannot replace a project',async t=>{
   const {dir,get,save}=await fixture(t)
   const file='Arpi.humanoit',first=bundle('first')
@@ -84,6 +123,19 @@ test('workspace is local only and skips unrelated files, symlinks and invalid pa
     assert.equal((await save('link.humanoit',body,'bogus')).status,409)
     assert.deepEqual(await (await get()).json(),{projects:[]})
   }
+})
+
+test('one unreadable project does not hide the others',async t=>{
+  if(process.getuid?.()===0)return t.skip('root can read every file')
+  const {dir,get,save}=await fixture(t)
+  await save('Good.humanoit',bundle('good'))
+  const locked=join(dir,'Locked.humanoit')
+  await writeFile(locked,bundle('locked'))
+  if(process.platform==='win32')execFileSync('icacls',[locked,'/deny','*S-1-1-0:(RD)'])
+  else await chmod(locked,0)
+  const res=await get()
+  assert.equal(res.status,200)
+  assert.deepEqual((await res.json()).projects.map(p=>p.file),['Good.humanoit'])
 })
 
 test('GLB exports create a new file without overwriting or entering the project list',async t=>{

@@ -1,7 +1,12 @@
+import {groomMismatch,recordGroomEdit} from '../portrait/fiber-recipe.js'
+import {moduleFailure} from '../platform/module-errors.js'
+import {prepareAtlas} from '../head/tissue/atlas/index.js'
+import {directLibrary} from '../platform/library-cache.js'
 import {addGarmentPreset} from '../clothing/atelier.js'
 import {starter} from '../content/starter.js'
 import {hasClothing} from '../clothing/visibility.js'
 import {skinLibrary} from '../skin/parameters.js'
+import {faceFidelityStudy} from '../content/face-fidelity.js'
 import {crossedHands} from '../content/crossed-hands.js'
 import {definitionPreview} from '../epic/definition.js'
 import {torsoPreview} from '../epic/torso.js'
@@ -9,15 +14,19 @@ import {measurementPreview} from './measurement-preview.js'
 import {bindControl} from './control-properties.js'
 import {markerProperties} from './selection-properties.js'
 import {posing} from './pose-gizmo.js'
+import {applySupports} from './support-locks.js'
 import {jointProperties} from './parts.js'
 import {clothingWorkspace} from '../clothing/workspace.js'
 import {getAsset,cacheClothPreview} from './storage.js'
 import {confirmHairExport} from '../hair-studio/export-terms.js'
+import {characterNotice} from '../character/export-source.js'
 import {stateType} from '../epic/identity-files.js'
 import {identityKey,isRigged,checkRig,lockMessage} from '../rig/schema.js'
 import {resetPoint,restoreTab} from './reset.js'
 import {eyePresets,checkedPair} from '../portrait/creator-eyes.js'
 import {eyePlayback} from '../app/eye-playback.js'
+import {aimAtTarget} from './gaze-target.js'
+import {gazeChanged} from '../posing/gaze-target.js'
 import {dynamics,isLab} from './dynamics.js'
 import {footLift} from './foot-lift.js'
 import {motionPlayback} from './motion.js'
@@ -31,16 +40,18 @@ import {startPrecision} from './precision-panel.js'
 import {rangeDialog} from './range-report.js'
 import {shell,pages,libraryOverlay} from './shell.js'
 import {project} from './models.js'
-import {normalizeProject,lastSavedProject,rememberSavedProject,legacyDraft,listProjects,saveProject,saveOutfit,removeProject,saveAsset,readProject,labelOf,bundle,projectFilename} from './storage.js'
-import {bindRuntime,engineFor,stateFor} from './runtime.js'
+import {normalizeProject,lastSavedProject,rememberSavedProject,legacyDraft,listProjects,saveProject,saveOutfit,removeProject,saveAsset,readProject,needsPrivateCopy,labelOf,bundle,projectFilename} from './storage.js'
+import {bindRuntime,engineFor,openPreset,stateFor} from './runtime.js'
 import {editorSession} from '../automation/session.js'
 import {projectWorkspace,previousWorkspace,readWorkspaceProject} from './projects.js'
 import {bindDialogs} from './dialogs.js'
 import {h,span,button,$,readFile,download,slug} from './ui.js'
 import {preference} from './preferences.js'
 import {capture,thumbnail} from './photo.js'
+import {freeze,sameValue} from './snapshots.js'
 
 const clone=structuredClone
+let frozen
 const query=new URLSearchParams(location.search)
 const requestedFile=query.get('project')
 // A file link opens the saved character, even if this tab last showed a
@@ -80,7 +91,7 @@ const ctx={
     return s
   },
   rememberSelection(){
-    ctx.files.remember()
+    return ctx.files.remember()
   },
   async recoverDraft(){
     return ctx.task('Opening prior draft…',async()=>{
@@ -129,6 +140,7 @@ const ctx={
     const preview=dragging?{...look,bodyEditing:true,
       fixedGround:ctx.tab==='Face'||ctx.tab==='Eyes'||ctx.tab==='Hands'&&!ctx.bodyPreview.fit}:look
     if(ctx.motion.dynamic&&ctx.motion.active)return ctx.motion.refresh()
+    if(ctx.motion.feet&&ctx.motion.active)return ctx.motion.refresh(fit)
     if(dragging&&!ctx.footLift.active){
       const {base,delta}=ctx.bodyPreview
       for(let i=0;i<delta.length;i++)delta[i]=m.positions[i]-base[i]
@@ -145,8 +157,16 @@ const ctx={
     ctx.undo.push(snapshot)
     if(ctx.undo.length>90)ctx.undo.shift()
     ctx.redo.length=0
+    ctx.files.recovery.changed()
   },
-  checkpoint(){return {s:ctx.snapshot(),origin:ctx.origin}},
+  frozen(includeView=false){
+    const s={...ctx.s}
+    if(includeView&&ctx.view&&!ctx.comparing)s.viewpoint=ctx.view.save(ctx.crop,ctx.crop==='eyes'?ctx.eyeSelection||'both':ctx.side)
+    if(s.engine==='epic'&&ctx.model?.raw&&Object.keys(s.targets).length)s.solved=Array.from(ctx.model.raw)
+    frozen=freeze(s,frozen)
+    return frozen
+  },
+  checkpoint(){return {s:ctx.frozen(),origin:ctx.origin}},
   editPolish(write,phase){
     // Switching out of clay/wire still requires a scene update. Color alone
     // leaves the body, floor shadows, wardrobe and plate geometry intact.
@@ -166,9 +186,13 @@ const ctx={
     if(first)ctx.pending=ctx.checkpoint()
     const end=phase!=='drag',{panel,measure,resetFit,scene=true,range,fit}=options
     try{
+      const goal=ctx.gazeGoal
       write(ctx.s)
+      if(end&&ctx.s.engine==='epic')recordGroomEdit(ctx.s,ctx.pending.s,ctx.body)
+      // Gaze edits can come from Eyes, Expression, Precision or the raw rig.
+      if(goal&&goal===ctx.gazeGoal&&gazeChanged(ctx.pending.s.head,ctx.s.head))ctx.gazeGoal=null
       if(isRigged(ctx.pending.s)&&identityKey(ctx.s)!==identityKey(ctx.pending.s)){
-        ctx.s=ctx.pending.s;ctx.pending=null
+        ctx.s=clone(ctx.pending.s);ctx.pending=null
         ctx.panel(true);ctx.repaint();ctx.notify(lockMessage)
         return
       }
@@ -230,6 +254,8 @@ const ctx={
         }
       }
       const adjust=end&&(range||measure||ctx.rebounds)
+      if(scene&&end&&pose&&ctx.supports?.size)applySupports(ctx)
+      if(scene&&end&&ctx.gazeGoal&&(pose||ctx.tab==='Body'||ctx.s.pose!==ctx.pending.s.pose))aimAtTarget(ctx)
       if(scene)ctx.draw(!!fit,measure&&!resetFit,adjust,bodyEditing,options.blendPreview)
       else if(adjust)ctx.cachedBounds=ctx.rangeTable()
       // A slider release is another solve. Preserve its result even after
@@ -239,7 +265,8 @@ const ctx={
       }
       if(end){
         ctx.rebounds=false
-        if(JSON.stringify(ctx.pending.s)!==JSON.stringify(ctx.snapshot()))ctx.remember(ctx.pending)
+        const before=ctx.pending.s,after=ctx.frozen()
+        if(after!==before&&!sameValue(before,after))ctx.remember(ctx.pending)
         ctx.pending=null
         if(panel)ctx.panel(true)
       }
@@ -252,16 +279,19 @@ const ctx={
   abortEdit(err){
     ctx.bodyPreview=null;ctx.measurements.cancel()
     const snapshot=ctx.pending;ctx.pending=null
-    if(snapshot){ctx.s=snapshot.s;ctx.draw(false,false,true);ctx.panel(true);ctx.repaint()}
+    if(snapshot){ctx.s=clone(snapshot.s);ctx.draw(false,false,true);ctx.panel(true);ctx.repaint()}
     ctx.error(err)
   },
   async setup(state,{fit=true,restore=false,id,origin,tab,sub,keep=false,newProject=false,fresh=false,assistantSignal}={}){
+    ctx.supports?.clear()
     ctx.bodyPreview=null;ctx.measurements.cancel()
     ctx.footLift.cancel(false)
+    ctx.beforeFootTests=null
     ctx.footCloseUp=null
+    ctx.gazeGoal=null
     if(newProject){
       ctx.resumeDynamic=null
-      if(ctx.assistant.enabled&&!ctx.assistant.openingProject(assistantSignal))ctx.assistant.disable('Project changed')
+      if(ctx.assistant.enabled&&!ctx.assistant.openingProject(assistantSignal))ctx.assistant.leaveProject()
     }
     if(newProject||ctx.s?.engine!==state.engine)ctx.inspector.select(null)
     const continuing=ctx.motion.dynamic&&!ctx.motion.clothing&&restore&&state.engine==='epic'&&(!tab||tab==='Body')
@@ -272,6 +302,7 @@ const ctx={
     const changeEngine=ctx.s?.engine!==state.engine||!ctx.stage
     // Viewpoints belong to saved files. Undoing a tweak or replacing a map
     // should leave the live camera where the artist put it.
+    const importedCopy=!origin&&needsPrivateCopy(state)
     const viewpoint=state.viewpoint
     if(viewpoint){state={...state};delete state.viewpoint}
     if(changeEngine||!restore){
@@ -283,6 +314,11 @@ const ctx={
     if(state.engine==='epic')state.hairHistoryId??=id||crypto.randomUUID()
     if(origin?.state.hairHistoryId)state.hairHistoryId=origin.state.hairHistoryId
     if(isRigged(state))await checkRig(state,getAsset)
+    if(state.engine==='epic'){
+      if(directLibrary&&state.head?.tissue)await prepareAtlas()
+      const {usesFootProfile,loadFootProfile}=await import('./footsie-profile.js')
+      if(usesFootProfile(state))await loadFootProfile().catch(()=>ctx.notify(directLibrary?'Could not download fitted feet. Reopen to retry.':'Fitted foot details unavailable. Check Settings → Integrations → Packages.'))
+    }
     await ctx.openIdentity(state)
     if(state.engine==='epic')ctx.measurements.warm()
     if(!restore&&(!keep||newProject))ctx.motion.projectClip(state.startClip)
@@ -309,6 +345,7 @@ const ctx={
     if(!keep&&!restore||tab&&tab!=='Style'||sub&&sub!=='Textures')ctx.leaveTextureInspection(true)
     await ctx.restoreAssets()
     ctx.origin=origin??resetPoint(state,ctx.saved.find(row=>row.id===id))
+    if(importedCopy)ctx.origin.migration={}
     if(fresh)ctx.origin.fresh=true
     ctx.tab=validTab(tab||ctx.tab,state)?tab||ctx.tab:'Body'
     const list=pages(ctx)[ctx.tab]
@@ -338,6 +375,9 @@ const ctx={
       else ctx.updateView()
     }
     if(resume!=null)await ctx.motion.startRoutine(resume)
+    if(newProject&&!assistantSignal)ctx.assistant.restore()
+    const mismatch=state.engine==='epic'&&groomMismatch(state.look,ctx.body)
+    if(mismatch)ctx.notify(mismatch+' Rebind in Hair → Brows & lashes to restore brush and photo edits.',true)
   },
   async replace(state,options={}){
     if(options.newProject)return ctx.files.activate({state,...options})
@@ -354,7 +394,7 @@ const ctx={
       return true
     }catch(e){
       restoreTests()
-      await ctx.setup(prev.s,{origin:prev.origin,fit:false,restore:true})
+      await ctx.setup(clone(prev.s),{origin:prev.origin,fit:false,restore:true})
       throw e
     }
   },
@@ -371,11 +411,12 @@ const ctx={
         await ctx.setup(clone(next.s),{fit,origin:next.origin,restore:true})
         to.push(last);from.pop()
         if(last.origin!==ctx.origin)ctx.rememberSelection()
+        ctx.files.recovery.changed()
         ctx.repaint()
         ctx.dom.toast.classList.remove('show')
       }catch(e){
         restoreTests()
-        await ctx.setup(last.s,{fit:false,origin:last.origin,restore:true})
+        await ctx.setup(clone(last.s),{fit:false,origin:last.origin,restore:true})
         throw e
       }
     })
@@ -384,9 +425,8 @@ const ctx={
     if(saved)return ctx.files.open({id,name:saved.state.name})
     if(isRigged(ctx.s))return ctx.notify(lockMessage)
     return ctx.task('Opening '+labelOf(id)+'…',async()=>{
-      const s=stateFor(id,ctx.s.engine,ctx.library,ctx.s)
+      const s=await openPreset(id,ctx.s.engine,ctx.library,{previous:ctx.s,onWarning:message=>ctx.notify(message,true)})
       if(hasClothing(ctx.s))s.look.clothing=ctx.s.look.clothing
-      s.look.shade=ctx.s.look.shade
       // Keep the editor's range options without revealing the preset's fit tapes.
       s.ranges={...ctx.s.ranges,showMeasurements:s.ranges.showMeasurements&&ctx.s.ranges.showMeasurements}
       if(ctx.s.camera)s.camera=clone(ctx.s.camera)
@@ -426,17 +466,19 @@ const ctx={
         catch{recentError=true}
         if(ctx.tab==='Clothing'&&ctx.sub==='Library')ctx.panel(true)
       }
-      const point=resetPoint(snapshot,{id:savedId,updated:Date.now()})
+      ctx.saved=await listProjects()
+      // Use the exact revision that IndexedDB committed. A second Date.now()
+      // differs from the version read back on reload.
+      const point=resetPoint(snapshot,ctx.saved.find(row=>row.id===savedId))
       Object.assign(ctx.origin,point,{file:undefined,version:undefined})
       ctx.files.mark()
       if(ctx.motion.dynamic)ctx.motion.rememberRoutine()
       for(const entry of [...ctx.undo,...ctx.redo]){
         if(entry.origin.id===savedId)Object.assign(entry.origin,point)
       }
-      ctx.saved=await listProjects()
       ctx.repaint()
       if(asNew){ctx.collection='saved';ctx.query=''}
-      ctx.dom.library();ctx.rememberSelection();ctx.notify(recentError?'Project saved. Could not update recent outfits.':'Saved locally · Reset now returns to this save',recentError)
+      ctx.dom.library();await ctx.rememberSelection();ctx.notify(recentError?'Project saved. Could not update recent outfits.':'Saved locally · Reset now returns to this save',recentError)
     })
   },
   deleteSaved(item){
@@ -454,7 +496,8 @@ const ctx={
   },
   async downloadProject(state=ctx.snapshot(true)){
     if(!await confirmHairExport(state.look?.groom,undefined,state.attachments?.groom?.id).catch(e=>{ctx.error(e);return false}))return false
-    return ctx.task('Packing project…',async()=>download(await bundle(state),projectFilename(state),'application/zip'))
+    const notice=characterNotice(ctx.runtime.root,state,'project')
+    return ctx.task('Packing project…',async()=>download(await bundle(state),projectFilename(state),'application/zip',{covered:!!notice,kind:notice}))
   },
   async importDocument(file){
     return ctx.task('Importing '+file.name+'…',async()=>{
@@ -479,7 +522,7 @@ const ctx={
         }
         state=await readProject(bytes,library)
         if(!await ctx.replace(state,{newProject:true}))return false
-        ctx.notify('Opened '+state.name)
+        ctx.notify('Opened '+state.name+(needsPrivateCopy(state)?' · Save As to keep the converted copy.':''))
       }
       ctx.drawer(null)
       return true
@@ -556,10 +599,11 @@ const ctx={
     if(ctx.tab!=='Hands'||!ctx.isolatedHands)ctx.focus(ctx.tab.toLowerCase())
   },
   setPose(id){
+    ctx.supports?.clear()
     ctx.motion.stop(false)
     const reframePair=ctx.isolatedHands&&(id!==ctx.s.pose||ctx.s.poseOffsets||ctx.s.poseGround!=null)
     ctx.edit(s=>{
-      if(s.poseOffsets){s.angles={};s.translations={};s.poseOffsets=null;delete s.keepRootHeight}
+      if(s.poseOffsets){s.angles={};s.translations={};s.poseOffsets=null;delete s.keepRootHeight;delete s.footContact}
       delete s.poseGround
       s.pose=id
     },'commit',{panel:ctx.tab==='Pose'})
@@ -575,6 +619,7 @@ const ctx={
   },
   focus(id,animated=true,eyeSide=ctx.eyeSelection||'both'){
     ctx.crop=id
+    ctx.beforeFootTests=null
     ctx.footCloseUp=null
     const side=id==='eyes'?eyeSide:ctx.side
     if(ctx.dom.references.active){
@@ -625,7 +670,7 @@ const ctx={
     if(ctx.tab==='Animation'&&ctx.sub==='Voice'&&id!=='Animation')ctx.motion.stop()
     if(ctx.motion.dynamic){
       if(id!==(ctx.motion.clothing?'Clothing':'Body'))ctx.motion.stop()
-    }else if(!lab&&(id!=='Pose'||ctx.tab==='Body'&&ctx.motion.active||leaving))ctx.motion.stop()
+    }else if(!lab&&!(ctx.motion.feet&&id==='Feet'&&sub!=='Measure')&&(id!=='Pose'||ctx.tab==='Body'&&ctx.motion.active||leaving))ctx.motion.stop()
     ctx.dom.showTool()
     if(id!=='Face'&&ctx.tab==='Face'&&ctx.sub==='Features')ctx.teethVisible=true
     ctx.tabs[ctx.tab]=ctx.sub
@@ -647,7 +692,7 @@ const ctx={
     if(id==='Measure')ctx.footLift.cancel()
     ctx.balance?.cancel()
     ctx.dom.preview.toolChanged()
-    if(!ctx.motion.dynamic&&id!=='Motion'&&!isLab(ctx.tab))ctx.motion.stop()
+    if(!ctx.motion.dynamic&&id!=='Motion'&&!isLab(ctx.tab)&&!(ctx.motion.feet&&ctx.tab==='Feet'&&id!=='Measure'))ctx.motion.stop()
     if(ctx.tab==='Face'&&ctx.sub==='Features'&&id!=='Features')ctx.teethVisible=true
     ctx.sub=id;ctx.tabs[ctx.tab]=id;if(isLab(ctx.tab))ctx.dynamics.enter();ctx.adding=false;ctx.guides.hover(null)
     if(ctx.tab!=='Style'||ctx.sub!=='Textures')ctx.leaveTextureInspection()
@@ -769,13 +814,17 @@ function refreshAccessories(){
 }
 window.addEventListener('humanoit-accessories-changed',refreshAccessories)
 window.addEventListener('humanoit-library-installed',()=>{
-  if(ctx.tab==='Face'||ctx.tab==='Hair')ctx.panel(true)
+  if(ctx.tab==='Face'||ctx.tab==='Hair'||ctx.tab==='Feet')ctx.panel(true)
   else refreshAccessories()
 })
 bindDialogs(ctx)
 ctx.files=projectWorkspace(ctx)
 ctx.assistant=editorSession(ctx)
 export async function start(choice){
+  // The wizard is a view in this history entry, independent of the selected
+  // project. Launcher choices and explicit editor links own their startup.
+  const restoreWizard=!choice&&!query.size&&history.state?.wizardOpen
+  const recover=!choice&&!requestedFile&&!query.has('preset')&&!query.has('engine')&&!query.has('source')&&history.state?.assistantRecovery
   const loading=$('#loading')
   const progress=$('progress',loading)
   const hint=$('[role="status"]',loading)
@@ -798,7 +847,8 @@ export async function start(choice){
     const draft=restoreWorkspace&&workspace?.draft?workspace:null
     // Older draft selections only stored the preset and engine.
     const fresh=choice?.fresh||(draft&&draft.fresh!==false)
-    let state=stateFor(key||draft?.preset,engine,data.library),warning
+    let warning,presetWarning
+    let state=await openPreset(key||draft?.preset,engine,data.library,{onWarning:message=>{presetWarning=message}})
     const skin=params.get('skin')??preview?.skin
     if(key&&Object.hasOwn(skinLibrary,skin))state.look.skinLibrary=skin
     params.delete('skin')
@@ -810,7 +860,16 @@ export async function start(choice){
     // A try-on URL only dresses a fresh Starter preview. Never apply
     // a query-string garment to a restored draft, project or imported file.
     const garment=params.has('preset')?params.get('garment'):preview?.garment
-    const tryOn=!study&&!choice&&!requestedFile&&engine==='epic'&&
+    const footStudy=engine==='epic'&&state.preset==='neutral'&&!choice&&!requestedFile&&
+      (params.has('preset')?params.get('study'):preview?.study??draft?.study)==='footsie'
+    if(footStudy){
+      try{await (await import('./footsie-profile.js')).footsieStudy(state)}
+      catch{warning=directLibrary?'Could not download Footsie 2. Reopen the study to retry.':'Download both Footsie 2 packages in Settings → Integrations → Packages.'}
+    }
+    const portraitStudy=engine==='epic'&&(key||draft?.preset)==='neutral'&&!choice&&!requestedFile&&
+      (params.has('preset')?params.get('study'):preview?.study??draft?.study)==='face-fidelity'
+    if(portraitStudy)faceFidelityStudy(state,data.root)
+    const tryOn=!portraitStudy&&!footStudy&&!study&&!choice&&!requestedFile&&engine==='epic'&&
       starter.bodies.some(body=>body.id===key)&&starter.garments.some(g=>g.id===garment)
     if(tryOn)addGarmentPreset(state,garment)
     params.delete('garment')
@@ -827,7 +886,7 @@ export async function start(choice){
       try{
         const opened=await readWorkspaceProject(workspace.file,data.library)
         state=opened.state;origin=opened.origin;origin.updated??=workspace.updated
-      }catch{warning='Could not reopen '+workspace.file+'. Open a project from the project menu.'}
+      }catch(e){warning='Could not reopen '+workspace.file+'. '+e.message}
     }
     if(!key&&!params.has('engine')&&prev){
       try{
@@ -873,6 +932,8 @@ export async function start(choice){
     advance(85,'Preparing viewport…')
     // Keep the loader mounted outside the shell while it replaces the preview.
     document.body.append(loading)
+    ctx.newHuman=()=>import('../wizard/Wizard.jsx').then(({showWizard})=>showWizard(ctx))
+      .catch(error=>ctx.notify(moduleFailure(error)??error.message,true))
     ctx.dom=shell(ctx)
     ctx.dom.root.inert=true
     // Legacy Studio links open the library without fitting a demo cut.
@@ -881,13 +942,34 @@ export async function start(choice){
     const oldEyes=engine==='epic'&&params.get('tab')==='Style'&&params.get('tool')==='Eyes'
     const oldClothing=params.get('tab')==='Style'&&params.get('tool')==='Clothing'
     const page=oldHair?{tab:'Hair'}:oldEyes?{tab:'Eyes',sub:'Iris'}:
-      oldClothing?{tab:'Clothing'}:{tab:params.get('tab')||(study?'Hands':null),sub:params.get('tool')}
-    try{await ctx.setup(state,{origin,fresh,...page})}
+      oldClothing?{tab:'Clothing'}:{tab:params.get('tab')||(study?'Hands':footStudy?'Feet':null),sub:params.get('tool')}
+    if(portraitStudy&&!page.tab)Object.assign(page,{tab:'Hair',sub:'Brows & lashes'})
+    let recovered,copy,notice
+    if(recover&&!warning){
+      try{
+        const row=await ctx.files.recovery.read(origin,state)
+        const edits=normalizeProject(row.state,data.library)
+        if(row.conflict){
+          copy=edits
+          notice='The saved project changed. Choose Download recovered copy in the project menu to keep your earlier edits.'
+        }else{
+          const base=origin??resetPoint(normalizeProject(row.base,data.library))
+          await ctx.setup(edits,{origin:base,fresh,...page})
+          recovered=row.key
+          notice='Restored your unsaved changes. Save to keep them in the project file.'
+        }
+      }catch{
+        notice='Could not restore the unsaved changes for this project version. Check the last save before continuing.'
+      }
+    }
+    try{if(!recovered)await ctx.setup(state,{origin,fresh,...page})}
     catch(e){
       console.error(e)
       warning='Project unavailable. Open a saved project or import a bundled copy.'
       await ctx.setup(stateFor(undefined,'epic'))
     }
+    if(footStudy&&!warning)ctx.origin.study='footsie'
+    if(portraitStudy&&!warning)ctx.origin.study='face-fidelity'
     advance(95,'Finishing setup…')
     if(params.has('view'))ctx.view.orient(params.get('view'),false)
     const compare=params.get('compare')
@@ -899,6 +981,7 @@ export async function start(choice){
     if(params.get('focus')==='ring'&&ctx.tab==='Dynamics'&&ctx.sub==='Ring'){
       ctx.focus('legs',false);ctx.view.orient('front',false);ctx.view.rotate(0,16);ctx.dynamics.focusRing()
     }else if(params.has('focus'))ctx.focus(params.get('focus'),false)
+    else if(portraitStudy&&!recovered)ctx.focus('head',false)
     else if(ctx.tab==='Eyes'&&ctx.crop!=='eyes')ctx.focus('eyes',false)
     if(params.get('balance')==='guides'){
       ctx.balance?.open()
@@ -915,9 +998,11 @@ export async function start(choice){
       ctx.eyes.set(params.get('motion'))
       if(params.has('clip')){
         const clip=params.get('clip')
-        if(!isLab(ctx.tab))ctx.switchTab(clip==='Dance'?'Animation':'Pose',true,clip==='Dance'?'Library':'Motion')
+        if(!isLab(ctx.tab)&&!(ctx.tab==='Feet'&&clip==='Footsie'))ctx.switchTab(clip==='Dance'?'Animation':'Pose',true,clip==='Dance'?'Library':'Motion')
         await ctx.motion.start(clip,params.has('time')?0:1,Number(params.get('time'))||0)
         params.delete('clip');params.delete('time')
+      }else if(footStudy&&!warning&&!params.has('motion')){
+        await ctx.motion.start('Footsie',0,0)
       }else if(params.get('dynamic')==='1')await ctx.motion.startRoutine(0,{automatic:true})
       else if(!warning&&!params.has('dynamic')&&!params.has('motion')&&!params.has('compare'))ctx.motion.restoreRoutine()
       params.delete('dynamic')
@@ -953,16 +1038,28 @@ export async function start(choice){
     const linkedPreset={key,engine,fitMode,skin:state.look.skinLibrary}
     if(tryOn)linkedPreset.garment=garment
     if(study)linkedPreset.study='crossed-hands'
-    history.replaceState(linked?{presetPreview:linkedPreset}:restoreWorkspace&&workspace&&!choice?{workspace}:null,'',location.pathname+(params.size?'?'+params:'')+location.hash)
-    ctx.files.mark()
-    if(!warning&&(choice||requestedFile))ctx.files.remember()
+    if(footStudy)linkedPreset.study='footsie'
+    if(portraitStudy)linkedPreset.study='face-fidelity'
+    const entry=linked?{presetPreview:linkedPreset}:restoreWorkspace&&workspace&&!choice?{workspace}:null
+    history.replaceState(recovered||copy?{...entry,assistantRecovery:recover}:entry,'',location.pathname+(params.size?'?'+params:'')+location.hash)
+    const converting=ctx.origin.migration
+    if(!recovered&&!warning&&converting)await ctx.files.finishMigration()
+    if(!warning&&converting&&!converting.file)notice='Save As to keep the converted copy. The original is unchanged.'
+    ctx.files.mark(recovered?ctx.origin.state:ctx.s)
+    if(recovered)ctx.files.recovery.resume(recovered)
+    if(copy)ctx.files.recovery.keepCopy(recover,{...copy,name:copy.name+' recovered'})
+    if(!warning&&(choice||requestedFile||converting))ctx.files.remember()
     ctx.events()
     if(warning&&(choice||requestedFile)&&!custom)ctx.files.show(true)
     if(warning)ctx.notify(warning,true)
+    else if(notice)ctx.notify(notice,!recovered)
+    else if(presetWarning)ctx.notify(presetWarning,true)
     if(import.meta.env.MODE!=='web'&&(import.meta.env.DEV||params.has('qa')))window.humanoit=window.ultrahuman=window.forma=ctx
     ctx.dom.root.inert=false
     loading.remove()
     document.documentElement.dataset.ready='true'
+    if(!warning)ctx.assistant.restore()
+    if(restoreWizard&&!warning)ctx.newHuman()
     if(custom)ctx.customMesh(null,example).catch(e=>ctx.notify(e.message,true))
   }catch(err){
     console.error(err)

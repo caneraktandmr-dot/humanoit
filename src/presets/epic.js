@@ -1,3 +1,5 @@
+import {surfaceCoordinate} from '../epic/bind.js'
+import {characterRegions} from '../character/regions.js'
 import {readRuntime} from '../epic/package-reader.js'
 import {readIdentity} from '../epic/identity-files.js'
 import { projectedState } from '../epic/projection.js'
@@ -135,14 +137,14 @@ export async function loadEpicPresetFile(body, entry, options = {}) {
 
 export async function loadEpicPresets(body, options = {}) {
   compatible(body)
-  const maskBytes = await read('regions-v1.bin', options)
+
   const unavailable = () => { throw new RangeError('This project requires a retired character preset.') }
-  return {
-    entries: [], presets: [], fixed: [],
-    get: () => undefined,
-    load: unavailable, evaluate: unavailable,
-    ...blendEditor(body, readRegions(gunzipSync(maskBytes))),
+  const library={entries:[],presets:[],fixed:[],get:()=>undefined,load:unavailable,evaluate:unavailable}
+  if(import.meta.env?.HUMANOIT_PROFILE_ONLY){
+    return {...library,...blendEditor(body,regionSelection(characterRegions(body)))}
   }
+  const maskBytes=await read('regions-v1.bin',options)
+  return {...library,...blendEditor(body,readRegions(gunzipSync(maskBytes)))}
 }
 
 // Blend masks retain the separate left and right weights at full precision.
@@ -153,7 +155,7 @@ const groupPatterns = {
   Legs: /^(calf|foot|knee|thigh)_[lr]$/,
   Neck: /^(neck_01|head)$/,
 }
-function readRegions(bytes) {
+export function readRegions(bytes) {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   check(v.getUint32(0) === 0x4d495831, 'Unsupported regional blend data.')
   const size = v.getUint32(4, true),
@@ -171,6 +173,9 @@ function readRegions(bytes) {
   for (const row of Object.values(table)) {
     check(row.offset >= 0 && row.count > 0 && row.offset + row.count <= n, 'Invalid regional mask size.')
   }
+  return regionSelection({table,weights,ids,keys})
+}
+function regionSelection({table,weights,ids,keys}){
   function select(region, symmetry) {
     const chosen = new Set()
     const names = Array.isArray(region) ? region : [region]
@@ -256,7 +261,7 @@ function residuals(body, file) {
   for (let i = 0; i < j.length; i++) j[i] = file.restJoints[i] * cm + (i % 3 === 1 ? lift : 0) - j[i]
   for (const [v, idx] of body.surface) {
     for (let k = 0; k < 3; k++)
-      j[3 * idx + k] = cm * (file.restJoints[3 * idx + k] - file.restPositions[3 * v + k])
+      j[3 * idx + k] = cm * (file.restJoints[3 * idx + k] - surfaceCoordinate(file.restPositions,v,k))
   }
   state = { v: p, j, seam: new Float32Array(), scale, floor }
   blendStates.set(file, state)
@@ -280,7 +285,7 @@ function reconstruct(body, raw, offset, positions = deform(body, raw), strength 
     }
   }
   for (const [v, j] of body.surface)
-    for (let k = 0; k < 3; k++) joints[3 * j + k] = positions[3 * v + k] + strength * offset.j[3 * j + k]
+    for (let k = 0; k < 3; k++) joints[3 * j + k] = surfaceCoordinate(positions,v,k) + strength * offset.j[3 * j + k]
   const { scale } = offset
   const y = offset.floor ? Math.fround(positions[body.contours[0].vertex[0] * 3 + 1] * scale) : 0
   for (let i = 0; i < positions.length; i++)
@@ -332,6 +337,13 @@ function capture(body, description, data) {
       fixed: null,
     },
   }
+}
+export function athleticFrame(body,head){
+  const {raw,...offset}=body.athletic
+  const frame=capture(body,{id:'body:athletic',name:'Athletic',kind:'archive',scale:offset.scale,floor:offset.floor,head},
+    {...reconstruct(body,raw,offset),raw,restRotations:body.jointRotation.slice()})
+  blendStates.set(frame,offset)
+  return frame
 }
 function fromFrame(body, m, { id = 'frame', name = id, faceId = null, head, scale = 1, floor } = {}) {
   check(
@@ -396,7 +408,7 @@ function isBaseHead(head, source) {
     'rawExpression',
     'teeth',
     'precision',
-    'smoothing',
+    'smoothing','localSmoothing',
     'neckFit',
     'anatomy',
     'templateFit',

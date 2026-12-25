@@ -1,9 +1,19 @@
+// The live preview and stored motion must agree on which cuts can touch
+// the portrait. Imported geometry may include a hood or a mask.
+export const usesPortrait=items=>items.some(item=>['custom','sunveil','glasses','beanie','projectGarment'].includes(item.type))
+
 // Standing and streamed playback rebind stocking materials from the current
 // wardrobe. Keep other streamed garments conservative, including their drapes.
 // The veil bakes dye into vertex colours and the ribbon bakes opacity into shadows.
 export function motionOutfit(items,template){
-  const streamed=template==='Sitting'||template==='Take'
+  const streamed=template==='Sitting'||template==='Take'||template==='Footsie'
   return items.map(item=>{
+    // Studio one-piece visibility is evaluated from the live preview items.
+    if(item.baseCoverage){
+      item={...item}
+      delete item.baseCoverage
+    }
+    if(item.type==='sandTop')item={...item,cutVersion:'measured-chest-1'}
     const stocking=item.type==='stocking'
     if(!item.regions||item.type==='sunveil'||streamed&&!stocking)return item
     const {name,region,regions,drape,authoredDrape,...cut}=item
@@ -14,7 +24,8 @@ export function motionOutfit(items,template){
     // Its availability depends on how soon Dynamic was clicked. Manual
     // drapes (including pinned adjustments) always belong to the key.
     const saved=Object.hasOwn(item,'authoredDrape')?authoredDrape:drape
-    if(saved&&!item.pattern)cut.drape=saved
+    const pleated=item.pattern?.pleats&&item.pattern.panels.every(p=>p.points.length===6)
+    if(saved&&!pleated)cut.drape=saved
     cut.regions=Object.fromEntries(Object.entries(regions).map(([id,entry])=>{
       const {name,material,...settings}=entry
       if(stocking&&settings.damage){
@@ -44,6 +55,7 @@ export function beforePatternSolve(items){
       const {bend,weight,warp,weft,shear,damping,...physical}=region.physical??{}
       return [id,{...region,physical}]
     }))
-    return {...item,pattern,regions}
+    const {drape,...base}=item
+    return {...base,pattern,regions}
   })
 }

@@ -15,10 +15,7 @@ function transform(input,matrix){
   for(let i=0;i<input.length;i+=3)v.fromArray(input,i).applyMatrix4(matrix).toArray(out,i)
   return out
 }
-export function movePins(pins,from,to){
-  const matrix=to.clone().multiply(from.clone().invert())
-  return pins.map(pin=>({...pin,position:new Vector3().fromArray(pin.position).applyMatrix4(matrix).toArray()}))
-}
+export {movePins} from './scan-constraints.js'
 export function buildTarget(b,mesh,head,options){
   const {variant,turn,offset,height}=options
   const box=extent(mesh.positions)
@@ -84,18 +81,4 @@ export function deltaPreview(fit,weight=1,neutral=false){
   if(!neutral)return start.map((v,i)=>fit.fittedPositionsCm[i]+(v-fit.fittedPositionsCm[i])*weight)
   return start.map((v,i)=>v-(1-weight)*fit.scale*fit.vertexDeltasCm[i])
 }
-export function readPins(value,available){
-  if(typeof value==='string')value=JSON.parse(value)
-  const rows=Array.isArray(value)?value:value?.keypoints
-  if(!Array.isArray(rows)||rows.length>available.length)throw Error('Choose a key point JSON file for this mesh.')
-  const seen=new Set()
-  return rows.map(p=>{
-    const point=available.find(k=>k.index===p?.index||(p?.index==null&&k.name===p?.name))
-    if(!point||seen.has(point.index))throw Error('Unknown or repeated template point.')
-    const pos=p.position
-    if(!Array.isArray(pos)||pos.length!==3||pos.some(v=>!Number.isFinite(v)||Math.abs(v)>1e5))
-      throw Error('Each correspondence requires three coordinates in centimetres.')
-    seen.add(point.index)
-    return {index:point.index,position:pos.slice()}
-  })
-}
+export {readPins} from './scan-pins.js'

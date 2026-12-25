@@ -1,4 +1,5 @@
 import {assembly} from '../dna/archive.js'
+import {sampleTemplate} from '../character/scan-program.js'
 import {optimizer} from './fit-step.js'
 import {applySkin,residuals,solverCounts} from './fit-skeleton.js'
 import {seedPose,estimateEnds} from './fit-volume.js'
@@ -41,7 +42,7 @@ export function extendSeam(b,known,detail,iterations=3,rings=12,weight=1.5){
   return out
 }
 
-function selection(table,known,body){
+export function selection(table,known,body){
   // Project each lower-resolution sample to the highest-weight available
   // corner in the full-resolution model, one observation per vertex.
   const used=new Uint8Array(known.length),ids=table.ids2,w=table.w2
@@ -53,6 +54,19 @@ function selection(table,known,body){
   }
   return used
 }
+// Stored masks describe complete surfaces. A sparse import has no target
+// for an absent vertex, even when that vertex belongs to a fitted cell.
+export function templateSamples(record,known,body){
+  const mask=record[body?'body':'combined']
+  if(record.version!==undefined&&record.version!==1||!(mask instanceof Uint8Array)||
+     mask.length!==known.length||!mask.every(v=>v<=1))throw Error('Invalid template sample mask')
+  if(mask.reduce((n,v)=>n+v,0)<3)throw Error('The selected template mask has too few corresponding vertices.')
+  const selected=mask.map((v,i)=>v&&known[i])
+  // A sparse import can miss nearly every prepared sample. Retain all
+  // supplied points in that case, without creating zero-valued targets.
+  return selected.reduce((n,v)=>n+v,0)>=3?selected:known
+}
+
 export function templateSolver(b){
   const {names,axes,rig,evaluate,step}=optimizer(b)
   async function run({positions,ids,scale,flags,strength,inputAngles}){
@@ -64,7 +78,15 @@ export function templateSolver(b){
       for(let k=0;k<3;k++)target[3*v+k]=positions[i+k]
     }
     const body=positions.length===30455*3&&known.subarray(24049).every(Boolean)
-    const selected=flags&1?selection(await assembly(),known,body):known
+    let selected=known
+    if(flags&1){
+      if(b.scanProgram===1)selected=sampleTemplate(b,known)
+      else if(import.meta.env?.HUMANOIT_PROFILE_ONLY){
+        const {converted}=await import('../character/compatibility.js')
+        const points=await converted('samples')
+        selected=templateSamples(points,known,body)
+      }else selected=selection(await assembly(),known,body)
+    }
     const samples=[]
     for(let i=0;i<selected.length;i++)if(selected[i])samples.push(i)
     if(samples.length<3)throw Error('The selected template mask has too few corresponding vertices.')

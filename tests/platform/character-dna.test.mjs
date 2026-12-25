@@ -43,9 +43,9 @@ test('DNA rejects invalid inputs and destinations before invoking local tools',a
   await writeFile(source,'test')
   await assert.rejects(run(source),/Invalid .* input/)
   await truncate(source,pins.inputs[key].bytes)
-  let linked=true
-  try{await symlink(source,link,'file')}
-  catch(error){if(error.code==='EPERM'||error.code==='ENOTSUP')linked=false;else throw error}
+  let linked=false
+  try{await symlink(source,link,'file');linked=true}
+  catch(error){if(process.platform!=='win32'||error.code!=='EPERM')throw error}
   if(linked)await assert.rejects(run(link),/Invalid .* input/)
   const [a,b]=dna.outputs
   const invalid={...outputs,[a]:b?outputs[b]:'relative'}

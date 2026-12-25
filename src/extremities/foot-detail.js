@@ -3,7 +3,7 @@
 import {toes,toeLabels} from './controls.js'
 import {dorsalContours} from './dorsal-contours.js'
 import {createToeOcclusion} from './toe-occlusion.js'
-import {normals} from '../math/mesh.js'
+import {patchNormals} from '../math/mesh.js'
 
 const toeTone=toes.flatMap((id,i)=>[
   [id+'Lightness',toeLabels[i]+' lightness',0,-50,50],
@@ -34,7 +34,7 @@ export const footFields=[
   ['knuckleWarmth','Toe knuckles',0,-100,100],['cuticleWarmth','Nail folds',0,-100,100],['soleWarmth','Sole warmth',0,-100,100],
   ['nailOcclusion','Nail fold occlusion',0,0,100],['toeOcclusion','Shadows between toes',0,0,100],
   ['toeShadowRange','Toe shadow reach',10.5,4,10.5,'mm'],
-  ['pigment','Pigment variation',77],['matte','Matte finish',0,0,100],
+  ['studySkin','Fitted complexion',0,0,100],['pigment','Pigment variation',77],['matte','Matte finish',0,0,100],
   ['toeMatte','Matte toes',0,0,100],['rose','Rosy instep',0,-100,100],
   ['wrinkles','Flexion lines',88],['roughness','Local roughness',64],
   ...toeTone,...toeJoints,
@@ -42,6 +42,26 @@ export const footFields=[
 ].map(([id,label,value,min=0,max=150,unit='%'])=>({id,label,value,min,max,unit,step:unit==='s'?.01:id==='toeShadowRange'?.5:1}))
 const preset=Object.fromEntries(footFields.map(f=>[f.id,f.value]))
 export const sourceFootDetail={left:{...preset,trunk:-3,arch:3},right:{...preset,trunk:3,arch:-4,veins:58}}
+
+// Apply the extra tissue cover to both geometric relief and the finer
+// shader slopes. The artist's independent cushion setting remains intact.
+// An explicit side value of zero overrides a shared fat adjustment.
+export function coveredFootDetail(settings,digits){
+  if(!settings||!digits)return settings
+  let result=settings
+  for(const side of ['left','right']){
+    const source=settings[side]
+    const value=digits[side]?.footFat??digits.footFat??0
+    if(!source||!Number.isFinite(value)||!value)continue
+    const fat=Math.max(-1,Math.min(1,value*.01))
+    const base=source.cushion??0
+    const cushion=fat<0?base*(1+fat):base+fat*(100-base)
+    if(cushion===base)continue
+    if(result===settings)result={...settings}
+    result[side]={...source,cushion}
+  }
+  return result
+}
 
 export function checkedFootDetail(input){
   const result={}
@@ -268,11 +288,21 @@ export function createFootDetail({body,mesh,rest=body.anchor,settings=sourceFoot
   for(const tendon of tendons)fitTendon(tendon,rest)
   const left=forefoot(ref,1),right=forefoot(ref,-1)
   const normal=new Float32Array(ref.length)
+  function cornerOffsets(indices,seen){
+    const offsets=[]
+    for(const i of indices)if(!seen[i]){
+      seen[i]=1
+      offsets.push(3*i)
+    }
+    return Uint32Array.from(offsets)
+  }
+  const ring=new Uint8Array(active.length)
+  const affected=cornerOffsets(triangles,ring)
   // Extended tendon paths may reach the dorsal toe caps. At their
   // roots, opposing web walls can be separated by less than a single
   // mesh edge. Fade extension on the sides and underside in bind space.
   if(Object.values(sides).some(d=>d.toeExtensors||d.outerSweep)){
-    normals(ref,triangles,normal)
+    patchNormals(ref,triangles,affected,normal)
     for(const p of points){
       if(!p.d.toeExtensors&&!p.d.outerSweep)continue
       const {j}=p
@@ -291,18 +321,18 @@ export function createFootDetail({body,mesh,rest=body.anchor,settings=sourceFoot
   }
   // A displaced point also changes the normals of its immediate neighbours.
   // Include all incident faces in their original order, even across the edge.
-  let affected,faces
+  let faces,corners
   function shade(positions,source,out){
-    if(!affected){
-      const ring=new Set(triangles),list=[]
+    if(!faces){
+      const list=[]
       for(let k=0;k<tri.length;k+=3){
         const a=tri[k],b=tri[k+1],c=tri[k+2]
-        if(ring.has(a)||ring.has(b)||ring.has(c))list.push(a,b,c)
+        if(ring[a]||ring[b]||ring[c])list.push(a,b,c)
       }
-      affected=Uint32Array.from(ring,i=>i*3)
+      corners=cornerOffsets(list,new Uint8Array(active.length))
       faces=Uint32Array.from(list)
     }
-    normals(positions,faces,normal)
+    patchNormals(positions,faces,corners,normal)
     out.set(source)
     for(const k of affected){
       out[k]=normal[k];out[k+1]=normal[k+1];out[k+2]=normal[k+2]
@@ -321,7 +351,7 @@ export function createFootDetail({body,mesh,rest=body.anchor,settings=sourceFoot
   function toeShadows(positions){
     if(!occlude)return
     if(positions){
-      normals(positions,triangles,normal)
+      patchNormals(positions,triangles,affected,normal)
       occlude(positions,normal,shadow)
     }
     for(const {i,d} of points)visibility.array[visibility.itemSize*i+2]=positions?shadow[i]*.01*d.toeOcclusion:0
@@ -330,7 +360,7 @@ export function createFootDetail({body,mesh,rest=body.anchor,settings=sourceFoot
   let lastTime
   function update({positions,pressure,time=0,covered=false,digits}){
     // Input must be the fresh posed mesh, before this layer's displacement.
-    normals(positions,triangles,normal)
+    patchNormals(positions,triangles,affected,normal)
     const lBend=left(positions),rBend=right(positions)
     const dt=time-lastTime
     lastTime=time
@@ -415,8 +445,7 @@ export function createFootDetail({body,mesh,rest=body.anchor,settings=sourceFoot
   function sameRest(next=body.anchor){
     // All strain edges and tendon samples belong to this fixed patch.
     // A new head or hand allocates a new rest array with identical feet.
-    for(const i of triangles){
-      const j=3*i
+    for(const j of affected){
       if(rest[j]!==next[j]||rest[j+1]!==next[j+1]||rest[j+2]!==next[j+2])return false
     }
     return true

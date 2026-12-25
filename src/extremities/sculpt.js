@@ -1,8 +1,14 @@
 // Map anatomical controls to the fitted DNA skeleton and the welded surface.
 // Prefixes include half-angle, joint-pad and tendon helper bones.
 import {Quaternion,Vector3} from 'three'
+import {digitSmoothing} from './smoothing.js'
 import {clamp,smooth,topology,normals} from '../math/mesh.js'
 import {fingerProportions,fingerSections,thumbWeb} from './finger-shape.js'
+import {footProportions,footPadding} from './foot-shape.js'
+import {shapeCalves} from './lower-leg.js'
+import {applyToeGaps} from './foot-shape-gaps.js'
+import {applyFootResidual,fittedFootCage} from './foot-residual.js'
+import {applyToeBase} from './toe-base.js'
 import {toeSections} from './toe-sections.js'
 import {controlsFor,digitControls,fingers,toes} from './controls.js'
 
@@ -66,7 +72,7 @@ function domain(data,hand,sign){
       web.push({i,weight,ridge,ids:Uint32Array.from(ids),weights:Float32Array.from(weights,v=>v/sum)})
     }
   }
-  const controls=digitControls.filter(c=>c.kind==='shape'&&c.area===(hand?'Hands':'Feet')).map(c=>c.id)
+  const controls=digitControls.filter(c=>c.kind==='shape'&&c.group!=='Lower leg'&&c.area===(hand?'Hands':'Feet')).map(c=>c.id)
   return {hand,sign,names,bone,root,vertices,joints,pieces,web,controls}
 }
 
@@ -124,10 +130,14 @@ function digitFrame(rest,domain,d,controls,adjacency,acrossAxis){
   function apply(p,delta,alpha,across,space,mesh){
     // A continuous medial axis, extending past the final joint, drives
     // longitudinal growth. Accessory joint centers use the same deformation.
+    // A fitted helper can sit a fraction of a micron inside a hinge.
+    // Pick the same segment as its pivot or depth can turn the helper
+    // onto the other segment's normal. Keep its own position for sculpting.
+    const query=mesh?p:points.find(q=>q.distanceToSquared(p)<(5e-7)**2)??p
     let closest=Infinity,seg=lines[0],u=0
     for(const line of lines){
-      const v=clamp(dot(p,line.v,line.origin),0,line.length)
-      const x=p.x-line.origin.x-v*line.v.x,y=p.y-line.origin.y-v*line.v.y,z=p.z-line.origin.z-v*line.v.z
+      const v=clamp(dot(query,line.v,line.origin),0,line.length)
+      const x=query.x-line.origin.x-v*line.v.x,y=query.y-line.origin.y-v*line.v.y,z=query.z-line.origin.z-v*line.v.z
       const dist=x*x+y*y+z*z
       if(dist<closest){closest=dist;seg=line;u=v}
     }
@@ -221,10 +231,12 @@ function footWarp(rest,domain,c){
   const across=new Vector3(axis.z,0,-axis.x).multiplyScalar(domain.sign)
   // These are soft tissue contours. Leave the skeleton and independent
   // toe settings in place, even when only one side of the ball fills out.
+  const padding=footPadding(c,across,axis,length)
   const contours=c.innerBall||c.outerBall||c.instepFullness
   return {across,apply(p,delta,mesh){
     const h=p.y/ankle.y,t=dot(p,axis,ankle)/length,u=dot(p,across,ankle)
     if(h>2.6)return
+    if(mesh&&padding)padding(delta,h,t,u)
     const ankleMask=bell(h,1.12,.55)*smooth(2.45,1.72,h)
     const bone=bell(h,1.02,.22)*bell(t,-.013,.23)*smooth(.011,.026,Math.abs(u))
     const foot=smooth(1.11,.39,h)
@@ -358,16 +370,20 @@ function alignFoot(site,c,positions,joints,rotations,across){
 export function createDigitSculpt(data){
   const sites=[1,-1].map(sign=>[domain(data,true,sign),domain(data,false,sign)])
   const adjacency=data.topology??topology(data.anchor.length/3,data.triangles)
-  const {neighbors,offsets}=adjacency
+  const ring=digitSmoothing(adjacency,data.edgeRotations)
   const temp=new Float32Array(data.anchor.length)
-  return function sculpt(rest,settings={}){
+  return function sculpt(rest,settings={},{deferCalves=false}={}){
     const controls=['left','right'].map(side=>controlsFor(settings,side,'shape'))
-    if(!controls.some(Boolean))return rest
+    const fitted=sculptDigits(rest,controls)
+    return deferCalves?fitted:shapeCalves(data,fitted,controls)
+  }
+  function sculptDigits(rest,controls){
+    if(!controls.some((c,i)=>c&&sites[i].some(site=>site.controls.some(id=>c[id]))))return rest
     const positions=rest.positions.slice(),joints=rest.joints.slice()
     let rotations=rest.rotations
     const p=new Vector3(),delta=new Vector3()
     for(let h=0;h<2;h++){
-      const c=controls[h]
+      const c=footProportions(controls[h],toes)
       if(!c)continue
       for(const site of sites[h]){
         if(!site.controls.some(id=>c[id]))continue
@@ -427,13 +443,8 @@ export function createDigitSculpt(data){
         // Smooth only the displacement, never the high-frequency source.
         const src=rest.positions
         for(const {k} of site.vertices){
-          const i=k/3,end=offsets[i+1]
-          let x=0,y=0,z=0
-          for(let q=offsets[i];q<end;q++){
-            const j=neighbors[q]*3
-            x+=positions[j]-src[j];y+=positions[j+1]-src[j+1];z+=positions[j+2]-src[j+2]
-          }
-          const f=.36/(end-offsets[i])
+          const {x,y,z,count}=ring(k/3,positions,src)
+          const f=.36/count
           temp[k]=positions[k]+.36*(src[k]-positions[k])+f*x
           temp[k+1]=positions[k+1]+.36*(src[k+1]-positions[k+1])+f*y
           temp[k+2]=positions[k+2]+.36*(src[k+2]-positions[k+2])+f*z
@@ -446,13 +457,8 @@ export function createDigitSculpt(data){
         // changes over the fold instead of abruptly switching bones there.
         for(let pass=0;pass<9;pass++)for(const {k,crease} of site.vertices){
           if(!crease)continue
-          const i=k/3,end=offsets[i+1]
-          let x=0,y=0,z=0
-          for(let q=offsets[i];q<end;q++){
-            const j=neighbors[q]*3
-            x+=positions[j]-src[j];y+=positions[j+1]-src[j+1];z+=positions[j+2]-src[j+2]
-          }
-          const w=crease*.96,f=w/(end-offsets[i])
+          const {x,y,z,count}=ring(k/3,positions,src)
+          const w=crease*.96,f=w/count
           positions[k]=temp[k]+w*(src[k]-temp[k])+f*x
           positions[k+1]=temp[k+1]+w*(src[k+1]-temp[k+1])+f*y
           positions[k+2]=temp[k+2]+w*(src[k+2]-temp[k+2])+f*z
@@ -480,6 +486,10 @@ export function createDigitSculpt(data){
           if(rotations===rest.rotations)rotations=rotations.slice()
           alignFoot(site,c,positions,joints,rotations,frame.across)
         }
+        const fitted=c.footResidual&&applyFootResidual(data,site.sign,c.footResidual,positions,joints,rest)
+        if(c.toeBaseFullness||c.littleToeCurve)
+          applyToeBase(data,site,c,positions,rest.joints,fitted?fittedFootCage():undefined)
+        applyToeGaps(site,c,positions,joints,frame.across,data.triangles,fitted)
       }
     }
     return {...rest,positions,joints,rotations,normals:normals(positions,data.triangles)}

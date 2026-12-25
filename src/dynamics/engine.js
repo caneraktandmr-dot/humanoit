@@ -1,11 +1,18 @@
 import {Quaternion,Vector3,Matrix4} from 'three'
 import {normals} from '../math/mesh.js'
+import {localNormals} from '../extremities/local-normals.js'
 import {at,clamp,smooth,zone,handContact} from './contact.js'
+import {createPalmContact} from './palm.js'
 import {airToes} from './air-toes.js'
+import {bindSupportAudit} from './support-audit.js'
 import {createPressure} from './pressure.js'
+import {plantarBinding} from '../extremities/foot-contact.js'
+import {rollFingerPads} from './finger-roll.js'
+import {applyLowerLeg,beforeLegIK,finishKnees,movingCalfMask} from '../extremities/lower-leg.js'
+import {createPlantarField,motionPadInputs,padStrength} from './plantar.js'
 
-export const defaults={weight:100,lateral:0,forward:0,gravity:100,softness:100,joints:100,spread:100,
-  elasticity:100,inertia:65,damping:70,friction:70,feet:100,legs:100,torso:100,arms:100,hands:100,self:true,cuffs:true}
+export const defaults={palm:false,weight:100,lateral:0,forward:0,gravity:100,softness:100,joints:100,spread:100,
+  calfVolume:false,elasticity:100,inertia:65,damping:70,friction:70,feet:100,legs:100,torso:100,arms:100,hands:100,self:true,cuffs:true}
 export function profile(source){
   const out={...defaults}
   for(const [k,v] of Object.entries(out)){
@@ -48,7 +55,25 @@ export function createDynamics(body,model){
       if(toe>=0)leg.pads[toe].push(i)
     }
   }
+  const pads=motionPadInputs(model.digits)
+  if(pads)for(const [i,side] of ['left','right'].entries()){
+    const l=legs[i],settings=pads[side]
+    if(!settings.padResponse)continue
+    l.settings=settings
+    l.response=padStrength(settings)
+  }
   const relax=airToes(body,model)
+  let calfMask,legNormals
+  const lower=i=>body.regions.thigh[i]+.55*body.regions.calf[i]+.8*body.regions.gluteus[i]
+  function spreadNormals(p){
+    if(!legNormals){
+      const chart=[]
+      for(let i=0;i<size/3;i++)if(lower(i)>0)chart.push({i})
+      legNormals=localNormals(size/3,triangles,[chart],false)
+    }
+    legNormals(p,out.normals,out.normals)
+    return out.normals
+  }
   const solvePressure=createPressure(body,ids,regions,model)
   const matrices=names.map(()=>new Matrix4()),turns=names.map(()=>new Quaternion())
   const joints=out.joints,p=out.positions,tmp=vec(),v=vec(),q=new Quaternion()
@@ -58,7 +83,7 @@ export function createDynamics(body,model){
     const heel=at(model.restJoints,l.c),axis=at(model.restJoints,l.ball).sub(heel).normalize()
     l.heel=l.points.filter(i=>v.fromArray(model.restPositions,i*3).sub(heel).dot(axis)<.05)
   }
-  let history
+  let history,palms,audit
   function reset(){history=null;solvePressure.reset()}
   // Outside the dynamics lab, only apply the worn garment's contact.
   // Editing a cuff must not run leg IK, move the character or change rig data.
@@ -82,8 +107,39 @@ export function createDynamics(body,model){
       reset()
       return source
     }
-    if(relax)source=relax(source)
     const s=profile(input)
+    // Captured standing poses already contain the balanced legs and their
+    // ground response. Allow probes and garment contact without another IK.
+    if(source.footsie){
+      history=null
+      const frame={...source,positions:p,normals:out.normals}
+      p.set(source.positions);out.normals.set(source.normals)
+      if(source.footPressure)pressure.set(source.footPressure)
+      else pressure.fill(0)
+      const feet=legs.map(leg=>({
+        contactSamples:leg.points.reduce((n,i)=>n+(pressure[i]>0),0),
+        padLoad:leg.pads.map(points=>points.reduce((peak,i)=>Math.max(peak,pressure[i]),0))
+      }))
+      const {bands,probe}=solvePressure(frame,{...tools,cuff:s.cuffs?tools.cuff:null,
+        damping:s.damping,elasticity:s.elasticity},k=>s.softness*s[k]*.0001,pressure)
+      frame.dynamics={loads:source.footLoads,pressure,bands,probe,touch:{count:0},feet,shift:vec()}
+      return frame
+    }
+    // Face playback replaces the skin buffer, not the posed skeleton.
+    // Restore the manual sole before applying the new load in either case.
+    if(pads&&source.joints===model.joints&&source.plantarRest){
+      // Use the same scratch as leg IK. Every vertex is read before
+      // writing its own result, so no extra full-size buffer is needed.
+      p.set(source.positions)
+      for(const {indices,samples} of source.plantarRest){
+        for(let i=0,n=0;i<indices.length;i++){
+          const k=indices[i]
+          p[k]=samples[n++];p[k+1]=samples[n++];p[k+2]=samples[n++]
+        }
+      }
+      source={...source,positions:p}
+    }
+    if(relax)source=relax(source)
     const frame={...source,...out,localTRS:null,skinMatrices:null}
     const src=source.positions,j=source.joints
     const softness=k=>s.softness*s[k]*.0001
@@ -127,8 +183,16 @@ export function createDynamics(body,model){
     })
     const strength=s.joints*.01,planted=Math.max(...contact)
     const push=vec().set(s.lateral*.00052,0,s.forward*.00047).multiplyScalar(strength*planted*clamp(total))
-    const compressionFor=load=>Math.min(.009,.0055*Math.log1p(load)*softness('feet'))
-    const rise=(Math.max(...loads.map(compressionFor))+.00145*Math.log1p(total))*strength*planted
+    const compressionFor=(load,index)=>{
+      const l=legs[index],depth=.0055*Math.log1p(load)*softness('feet')
+      if(!l.settings)return Math.min(.009,depth)
+      const heel=smooth((.0065-minimum(src,l.heel)+h[index])/.006)
+      const softnessScale=(heel*l.settings.heelSoftness+(1-heel)*l.settings.ballSoftness)*.01
+      const travel=Math.min(heel*.0018+.004,depth*softnessScale*(.67+.33*heel))
+      return travel*l.response+Math.min(.009,depth)*(1-l.response)
+    }
+    const compressionDepth=loads.map(compressionFor)
+    const rise=(Math.max(...compressionDepth)+.00145*Math.log1p(total))*strength*planted
     const shift=push.clone().add(new Vector3(0,adjust-rise,0))
     const roll=standing?new Quaternion().setFromAxisAngle(zAxis,source.stance*.065):null
     if(brush){
@@ -154,11 +218,15 @@ export function createDynamics(body,model){
         a.sub(pivot).applyQuaternion(roll).add(pivot)
         const dx=a.x+shift.x-c.x-centre,dz=a.z+shift.z-c.z
         const height=Math.sqrt(Math.max(0,reach*reach-dx*dx-dz*dz))
-        shift.y=Math.min(shift.y,c.y-h[i]-compressionFor(loads[i])*clamp(strength)+height-a.y)
+        shift.y=Math.min(shift.y,c.y-h[i]-compressionDepth[i]*clamp(strength)+height-a.y)
       }
     }
     const dt=history?time-history.t:0,continuous=dt>0&&dt<=.12
     const next={t:time,hip,vel:vec(),offset:vec(),speed:vec(),feet:[]}
+    if(tools.supportAudit){
+      audit??=bindSupportAudit(body,model.rest)??false
+      if(audit)next.support=audit(source,time,s,tools.supportAudit,contact,continuous?history.support:null)
+    }
     if(continuous){
       next.vel.subVectors(hip,history.hip).divideScalar(dt).clampLength(0,4)
       const accel=history.moving?next.vel.clone().sub(history.vel).divideScalar(dt).clampLength(0,48):vec()
@@ -184,12 +252,13 @@ export function createDynamics(body,model){
     }
     for(const [side,l] of legs.entries()){
       const load=loads[side],a=at(j,l.a),b=at(j,l.b),c=at(j,l.c),ball=at(j,l.ball)
-      const compression=compressionFor(load)
+      const compression=compressionDepth[side]
       const brushing=brush&&side===1
       const floorOffset=brushing?l.brushY-.0025:standing?-h[side]:adjust
       const target=c.clone().addScaledVector(yAxis,floorOffset-compression*clamp(strength))
       target.x+=centre
-      const drag=clamp(s.friction*.01)*contact[side]*clamp(load*2)
+      const grip=l.settings?1+l.response*(l.settings.soleFriction*.01-1):1
+      const drag=clamp(s.friction*.01*grip)*contact[side]*clamp(load*2)
       if(!standing)target.addScaledVector(push,1-drag)
       const anchor=ball.clone().sub(c);anchor.y=0
       const axis=anchor.normalize(),lateral=vec().crossVectors(yAxis,axis)
@@ -216,7 +285,9 @@ export function createDynamics(body,model){
       const strain=Math.log1p(load)
       const response=continuous?1-Math.exp(-dt*(8+s.elasticity*.08)):1
       const tissue=strain+((prev?.tissue??strain)-strain)*(1-response)
-      next.feet.push({at:footPoint.add(lock),load,tissue})
+      const previous=continuous?prev?.padLoad??load:load
+      const padLoadHistory=l.settings?load+(previous-load)*Math.exp(-dt*(5+.11*l.settings.padRecovery)):load
+      next.feet.push({at:footPoint.add(lock),load,tissue,padLoad:padLoadHistory})
       // Two-link IK with the authored knee pole. Rotate each subtree around
       // its original pivot and transfer the change with the fitted skin weights.
       const upper=a.distanceTo(b),lower=b.distanceTo(c)
@@ -241,7 +312,10 @@ export function createDynamics(body,model){
         const near=((padLoad[i-1]??padLoad[i])+(padLoad[i+1]??padLoad[i]))/2
         const force=.6*padLoad[i]+.2*near+.2*shared
         const fan=l.sign*[-.024,-.011,0,.014,.038][i]*s.spread*.01*strength*clamp(Math.log1p(force)*1.5,0,2)
-        const extend=(clamp(compression*5*padLoad[i],0,.063)+(brushing?.072*clamp(force*4):0))*strength
+        // A yielding toe pad absorbs part of the support displacement.
+        // The old full extension can lever a heavily loaded tip off the floor.
+        const extension=clamp(compression*5*padLoad[i],0,.063)*(1-.65*(l.response??0))
+        const extend=(extension+(brushing?.072*clamp(force*4):0))*strength
         const turn=new Quaternion().setFromAxisAngle(yAxis,fan).multiply(tilt).multiply(q.setFromAxisAngle(lateral,-extend))
         set(id,turn,base,atTarget)
       }
@@ -252,8 +326,18 @@ export function createDynamics(body,model){
       tmp.fromArray(j,3*i).applyMatrix4(matrices[i]).toArray(joints,3*i)
       q.fromArray(source.rotations,4*i).premultiply(turns[i]).normalize().toArray(frame.rotations,4*i)
     }
+    // Each output vertex reads only its own source coordinates, so p
+    // doubles as temporary storage when removing an active calf response.
+    const inputPositions=source.pendingLegs?src:beforeLegIK(body,model.rest,source,model.digits,p)
+    if(source.pendingLegs)delete frame.pendingLegs
+    // The loaded spread below needs the normal of the skin we are
+    // actually transforming, not a response we have just removed.
+    const legSoftness=softness('legs')
+    const spreadActive=legSoftness&&(next.feet[0].tissue||next.feet[1].tissue)
+    const inputNormals=spreadActive&&(inputPositions===p||!source.normals)?
+      spreadNormals(inputPositions):source.normals
     for(let i=0,k=0;k<size;i++,k+=3){
-      const x=src[k],y=src[k+1],z=src[k+2]
+      const x=inputPositions[k],y=inputPositions[k+1],z=inputPositions[k+2]
       let u=0,v=0,w=0
       for(let a=offsets[i];a<offsets[i+1];a++){
         const m=matrices[jointIds[a]].elements,wgt=weights[a]
@@ -263,30 +347,34 @@ export function createDynamics(body,model){
       }
       p[k]=u;p[k+1]=v;p[k+2]=w
     }
-    const legSoftness=softness('legs')
+    const resolved=s.calfVolume&&(calfMask??=movingCalfMask(body,model.rest,model.digits)??false)
     for(const region of ['legs','torso','arms','hands']){
       const coeff=softness(region)
       for(const i of regions[region]){
         const k=i*3
         const mask=body.regions.thigh[i]+.55*body.regions.calf[i]+.7*body.regions.bicep[i]+.55*body.regions.gluteus[i]
-        const lag=clamp(mask)*coeff
-        p[k]+=lag*(next.offset.x+(tools.impulse?.x||0))
-        p[k+1]+=lag*(next.offset.y+(tools.impulse?.y||0))
-        p[k+2]+=lag*(next.offset.z+(tools.impulse?.z||0))
+        const lag=clamp(mask)*coeff,share=resolved?1-resolved[i]:1
+        p[k]+=lag*(share*next.offset.x+(tools.impulse?.x||0))
+        p[k+1]+=lag*(share*next.offset.y+(tools.impulse?.y||0))
+        p[k+2]+=lag*(share*next.offset.z+(tools.impulse?.z||0))
         // Loaded tissue settles and broadens. Blend across the midline
         // so the two hips remain continuous under asymmetric support.
-        const lower=body.regions.thigh[i]+.55*body.regions.calf[i]+.8*body.regions.gluteus[i]
-        if(lower>0){
+        const spread=lower(i)
+        if(spread>0&&spreadActive){
           const left=smooth(.5+anchor[k]/.09)
-          const amount=clamp(lower)*legSoftness*(left*next.feet[0].tissue+(1-left)*next.feet[1].tissue)
-          p[k]+=.003*amount*source.normals[k]
+          const amount=clamp(spread)*legSoftness*(left*next.feet[0].tissue+(1-left)*next.feet[1].tissue)
+          p[k]+=.003*amount*inputNormals[k]
           p[k+1]-=.004*amount
-          p[k+2]+=.003*amount*source.normals[k+2]
+          p[k+2]+=.003*amount*inputNormals[k+2]
         }
       }
     }
     const touch=s.self&&s.softness>0?handContact(frame,regions,ids,softness('hands'),pressure):{count:0}
-    for(const leg of legs){
+    if(s.palm&&s.softness>0&&s.hands>0&&s.arms>0){
+      palms??=createPalmContact(body,model,ids,regions)
+      palms(frame,Math.min(softness('hands'),softness('arms')),pressure)
+    }
+    for(const [index,leg] of legs.entries()){
       const {compression,load,center,axis,lateral}=leg.state
       const floor=minimum(p,leg.points)
       // Remove residual error from the blended ankle weights and the toe
@@ -297,6 +385,18 @@ export function createDynamics(body,model){
         for(const i of leg.points)p[3*i+1]+=delta
         for(let i=0;i<names.length;i++)if(/^(foot|ball|.*toe)_.*r$/.test(names[i]))joints[3*i+1]+=delta
       }
+      if(leg.settings){
+        // Garment-only contact and captured clips bypass this solver.
+        if(!leg.field){
+          const {groups,freedom}=plantarBinding({anchor,jointNames:names,offsets,jointIds},index?'right':'left')
+          leg.field=createPlantarField(anchor,groups,freedom)
+        }
+        leg.state.chambers=leg.field(p,pressure,leg.settings,{
+          share:load*.5,whole:compression*clamp(strength),softness:softness('feet'),
+          previous:continuous?history.feet[index].padLoad*.5:load*.5,dt
+        })
+      }
+      const classic=1-(leg.response??0)
       let area=0
       for(const i of leg.points){
         const k=3*i
@@ -304,23 +404,39 @@ export function createDynamics(body,model){
         const r=v.dot(lateral),forward=v.dot(axis)
         const pad=smooth(1-(p[k+1]-floor)/.044)
         const arch=smooth((forward-.025)/.06)*(1-smooth((forward-.085)/.06))
-        const bulge=compression*pad*clamp(r/.045,-1,1)*(.54-.18*arch)
-        p[k+1]-=compression*(1-clamp(strength))*pad
+        const bulge=classic*compression*pad*clamp(r/.045,-1,1)*(.54-.18*arch)
+        p[k+1]-=classic*compression*(1-clamp(strength))*pad
         p[k]+=lateral.x*bulge;p[k+2]+=lateral.z*bulge
-        p[k+1]-=arch*pad*compression*.5
+        p[k+1]-=classic*arch*pad*compression*.5
         if(p[k+1]<.002&&load>.01){
-          pressure[i]=Math.max(pressure[i],clamp((.002-p[k+1])/.005)*clamp(load))
+          pressure[i]=Math.max(pressure[i],classic*clamp((.002-p[k+1])/.005)*clamp(load))
           area++
         }
         if(p[k+1]<0)p[k+1]=0
       }
       leg.state.contactSamples=area
     }
+    if(s.self&&input?.fingerRoll===true)rollFingerPads(frame,ids,regions,Math.min(softness('hands'),softness('arms')),pressure)
+    if(s.calfVolume&&tools.probe&&ids.zone[tools.probe.vertex]==='legs'){
+      const {vertex,depth,radius}=tools.probe
+      const travel=Math.min(.48*radius,depth*softness('legs'))
+      if(travel>0)s.calfProbe={vertex,radius:radius*.001,depth:travel*.001}
+    }
+    // Use the solved contact and joint trajectory, not the pre-IK motion
+    // state that was removed with the source deformation above.
+    const calf=applyLowerLeg(body,model.rest,frame,model.digits,loads,pressure,
+      {time,previous:continuous?history.calf:null,settings:s,solvedLoads:true})
+    if(calf)frame.calfMotion=next.calf=calf
+    frame.kneeFold=finishKnees(body,model.rest,frame,model.digits,loads,pressure)
     history=next
     normals(p,triangles,out.normals)
-    const {bands,probe}=solvePressure(frame,{...tools,cuff:s.cuffs?tools.cuff:null,
+    const tissue=s.calfProbe&&calf?.find(c=>c?.volume?.cover.contact)?.volume.cover.contact
+    const {bands,probe}=solvePressure(frame,{...tools,seated:tissue?.seated,cuff:s.cuffs?tools.cuff:null,
       damping:s.damping,elasticity:s.elasticity},softness,pressure)
+    if(probe&&tissue)probe.tissue=tissue
+    if(pads)frame.footPressure=pressure
     frame.dynamics={loads,pressure,bands,probe,touch,feet:legs.map(l=>l.state),shift}
+    if(next.support)frame.dynamics.support=next.support
     return frame
   }
   // History objects are replaced on step. No previous entry is mutated.

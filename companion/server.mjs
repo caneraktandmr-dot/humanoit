@@ -7,6 +7,7 @@ import {connectPage,pairing,readyPage} from './pairing.mjs'
 const routes=new Map([
   ...packageRoutes,
   ['/v1/status',['GET']],
+  ['/v1/update',['POST']],
   ['/v1/disconnect',['POST']],
   ['/v1/session',['POST']],
   ['/api/clothing/bake',['POST']],
@@ -23,12 +24,20 @@ const routes=new Map([
   ['/api/forma-lips/status',['GET']],
   ['/api/forma-lips/height',['POST']],
   ['/api/portrait-acting',['POST']],
+  ['/api/humanoit/wizard/generate',['POST']],
+  ['/api/humanoit/wizard/scan',['POST']],
+  ['/api/humanoit/wizard/poll',['POST']],
   ['/api/humanoit/keys',['GET','POST']]
 ])
-const forwarded=['accept','content-type','cache-control','x-forma','x-humanoit']
+// Offered only when this computer's owner configured a Projects folder.
+export const projectRoutes=new Map([
+  ['/api/humanoit/projects',['GET','POST']],
+  ['/api/humanoit/projects/hairstyles',['GET']]
+])
+const forwarded=['accept','content-type','cache-control','x-forma','x-humanoit','x-project-version']
 const allowedHeaders=[...forwarded,'authorization','pragma']
 const identity={protocol:1,service:'humanoit-companion'}
-const selectedStatus=/^\/v1\/status\?feature=(cloth|garment|voice|keys|hair|lips|mcp|connection|packages)$/
+const selectedStatus=/^\/v1\/status\?feature=(cloth|garment|voice|keys|wizard|hair|lips|mcp|connection|packages)$/
 
 export function editorOrigin(value){
   const url=new URL(value)
@@ -69,9 +78,10 @@ function dispatch(services,req,res,host){
   return services(req,res)
 }
 
-export function createCompanion({origins,capabilities,services,port=5868,grantFile}){
+export function createCompanion({origins,capabilities,services,port=5868,grantFile,grants:shared,updates,projects=false}){
   const allowed=new Set(origins.map(editorOrigin))
-  const grants=pairing(grantFile)
+  const grants=shared??pairing(grantFile)
+  let updating=false,lastAttempt=0
   const description=grants.supportsRemember?{...identity,supportsRemember:true}:identity
   const usage=new Map()
   let active=0
@@ -92,7 +102,7 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
     if(method==='GET'&&url==='/')return readyPage(res)
     if(method==='GET'&&url.startsWith('/connect?')){
       if(headers['sec-fetch-dest']&&headers['sec-fetch-dest']!=='document')return denied()
-      return connectPage(res,new URLSearchParams(url.slice('/connect?'.length)),allowed,grants)
+      return connectPage(res,new URLSearchParams(url.slice('/connect?'.length)),allowed,grants,projects)
     }
     // Only the companion's own approval page can redeem a one-time challenge.
     // This route never receives CORS headers or accepts a requested origin.
@@ -103,7 +113,8 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
     }
     const feature=selectedStatus.exec(url)?.[1]
     const status=!!feature||url==='/v1/status'
-    const methods=routes.get(status?'/v1/status':url)
+    const project=projects?projectRoutes.get(url.split('?')[0]):undefined
+    const methods=project??routes.get(status?'/v1/status':url)
     if(!methods)return json(res,404,{error:'Unknown companion route.'})
     if(!allowed.has(origin))return denied()
     res.setHeader('Vary','Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network')
@@ -114,7 +125,7 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
     if(!token&&status)return json(res,200,{...description,paired:false})
     if(!token)return json(res,401,{error:'Connect Humanoit Companion first.'})
     // Reject payloads before dispatch strips the original transport headers.
-    if(packageRoutes.has(url)&&(headers['transfer-encoding']||Number(headers['content-length']||0)!==0))
+    if((packageRoutes.has(url)||url==='/v1/update')&&(headers['transfer-encoding']||Number(headers['content-length']||0)!==0))
       return json(res,400,{error:'Package requests must have an empty body.'})
     if(url==='/v1/disconnect'||url==='/v1/session'){
       if(url==='/v1/disconnect')grants.disconnect(token)
@@ -124,7 +135,34 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
     const now=Date.now()
     if(!usage.has(origin)||usage.get(origin).reset<=now)usage.set(origin,{count:0,reset:now+60_000})
     if(++usage.get(origin).count>240)return json(res,429,{error:'Too many requests. Try again in a minute.'})
-    if(status)return json(res,200,{...description,paired:true,capabilities:await capabilities(feature)})
+    if(status){
+      const current=await capabilities(feature)
+      if(current.packages?.available)current.packages={...current.packages,
+        release:updates?.release,updates:updates?.channel??'standalone'}
+      return json(res,200,{...description,paired:true,capabilities:current})
+    }
+    if(url==='/v1/update'){
+      const expected=headers['x-humanoit']
+      if(!updates||updates.channel==='manual'||(updates.channel==='local'?!origin.startsWith('http://'):origin!==updates.channel))
+        return denied()
+      if(!/^[a-f0-9]{64}$/.test(expected??''))return json(res,400,{error:'Invalid release digest.'})
+      if(expected.startsWith(updates.release))return json(res,200,{release:updates.release})
+      const busy=()=>active>0||server.backgroundBusy?.()
+      if(updating||busy())return json(res,409,{error:'Companion is busy.'})
+      if(now-lastAttempt<3000)return json(res,429,{error:'Try the update again shortly.'})
+      lastAttempt=now
+      updating=true
+      const abort=new AbortController()
+      res.once('close',()=>abort.abort())
+      try{
+        const signal=AbortSignal.any([AbortSignal.timeout(60000),abort.signal])
+        const activate=await updates.prepare(expected,signal)
+        signal.throwIfAborted()
+        if(busy())return json(res,409,{error:'Companion is busy.'})
+        activate()
+        return json(res,200,{release:expected.slice(0,16)})
+      }finally{updating=false}
+    }
     if(active>=8)return json(res,429,{error:'Companion busy. Try again shortly.'})
     active++
     res.once('close',()=>active--)
@@ -153,6 +191,7 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
       }
     }
     if(url.startsWith('/api/forma-hair/'))res.setHeader('Access-Control-Expose-Headers','X-Hair-Edge')
+    if(project)res.setHeader('Access-Control-Expose-Headers','X-Project-Version, X-Project-Updated')
     return dispatch(services,req,res,host)
   }
 
@@ -164,6 +203,6 @@ export function createCompanion({origins,capabilities,services,port=5868,grantFi
     })
   })
   server.maxConnections=48
-  server.on('close',grants.clear)
+  if(!shared)server.on('close',grants.clear)
   return server
 }

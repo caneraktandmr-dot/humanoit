@@ -2,16 +2,27 @@ import {button,choose,div,info,readFile,section,slider,titleRow,toggle} from './
 import {faceAngles,facePlacement,photoRotation} from './reference-data.js'
 import {faceDocument} from '../precision/document.js'
 
+export function referenceFitDocument(ctx){
+  const doc=faceDocument(ctx.s.head,ctx.s.look,ctx.s.name)
+  // The regular body solve has already seated the neck before applying the
+  // face. Solving with head:null here would discard that neck adjustment.
+  const rest=ctx.model.restBodyPositions
+  if(rest)doc.restPositions=rest.slice()
+  else{
+    // Imported bodies can have a separate evaluator without a pre-face
+    // buffer. Restore shared pose buffers after reading their base surface.
+    try{doc.restPositions=ctx.fitIdentity(false,{...ctx.s,head:null}).restPositions.slice()}
+    finally{ctx.draw()}
+  }
+  return doc
+}
+
 async function fitMesh(ctx){
   const file=await readFile('.glb,.obj')
   if(!file)return
   try{
     const {fitDialog}=await import('../precision/solve/panel.js')
-    const doc=faceDocument(ctx.s.head,ctx.s.look,ctx.s.name)
-    // Use this character's unposed underlying body in the fitting worker.
-    // Restore the shared pose buffers before opening the dialog.
-    try{doc.restPositions=ctx.fitIdentity(false,{...ctx.s,head:null}).restPositions.slice()}
-    finally{ctx.draw()}
+    const doc=referenceFitDocument(ctx)
     fitDialog(file,doc,ctx.body.head.direct,result=>{
       ctx.edit(s=>s.head=result,'commit',{panel:true})
       ctx.notify('Applied face fit. Undo restores the previous shape.')
@@ -73,7 +84,13 @@ export function referencePanel(ctx,ui){
   }
   const fit=button('Fit from GLB or OBJ',()=>fitMesh(ctx),'ScanFace','secondary fill')
   fit.disabled=ctx.s.head.preset.startsWith('dna:')
-  out.push(section(ctx,'3D reference',[fit,info(fit.disabled?'Mesh fitting requires a built-in identity.':'Mark the eye corners, nose and chin on a head mesh. Review the fit before applying.')],true))
+  const controls=[fit,info(fit.disabled?'Slider fitting requires a built-in identity.':'Mark the eye corners, nose and chin on a head mesh. Review the fit before applying.')]
+  if(ctx.s.look.faceFidelity===true)controls.push(
+    button('Fit a head scan',()=>ctx.customMesh(null,false,'head'),'ScanLine','secondary fill'),
+    info('Use 3D landmarks and camera contours to fit a new identity on this body.'),
+    button('Match a template',()=>ctx.conformMesh(),'Scan','secondary fill'),
+    info('Use matching topology to fit the head or replace individual eyes and teeth.'))
+  out.push(section(ctx,'3D reference',controls,true))
   return out
 }
 export function photoGuide(ctx,center,px){

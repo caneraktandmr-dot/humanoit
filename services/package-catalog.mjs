@@ -16,6 +16,8 @@ export const groups={
     use:'Legacy body rig and studio shading. Repack the v1.2.2 rig locally.'},
   anatomy:{title:'Facial anatomy',publisher:'BodyParts3D',license:'CC BY 4.0',terms:'./licenses/BodyParts3D.txt',
     use:'Skull geometry for tissue simulation. Run the atlas converter locally.'},
+  lowerLeg:{title:'Lower leg anatomy',publisher:'BodyParts3D',license:'CC BY 4.0',terms:'./licenses/BodyParts3D.txt',
+    use:'Optional calf, shin and ankle atlas for the Calf inspector in Feet.'},
   textiles:{title:'After Hours textile detail',publisher:'Humanoit · private authoring',revision:'after-hours-textiles-v1',
     license:'Local use only · distribution pending review',terms:'https://ai.google.dev/gemini-api/terms',
     source:'Local material swatches generated with Google Nano Banana from user-supplied references',
@@ -35,6 +37,7 @@ export function matchesHash(record,size,hash){
     fileVersions(record).some(pin=>pin.bytes===size&&pin.sha256===hash)
 }
 export const entries=Object.entries(files)
+export const footsieKeys=entries.filter(([,record])=>record.group==='footsie2'||record.group==='footsie2-profile').map(([key])=>key)
 export const textileKeys=entries.filter(([,record])=>record.group==='textiles').map(([key])=>key)
 export const packageBase='/api/humanoit/packages'
 export const fileRoute=key=>packageBase+'/file/'+key
@@ -53,6 +56,8 @@ for(const [id,file] of Object.entries(models))Object.freeze(Object.assign(file,{
 }))
 Object.freeze(models)
 export const conversions={
+  lowerLeg:{...groups.lowerLeg,bytes:1606542,key:'Addons/anatomy/lower-leg.bin',path:'lower-leg.bin',
+    url:anatomyArchive.url},
   anatomy:{...groups.anatomy,bytes:2797236,key:'Addons/anatomy/atlas.json',path:'atlas.json',
     url:anatomyArchive.url,
     use:'Download selected skull surfaces and simplify them locally for tissue simulation.'}
@@ -73,6 +78,7 @@ export const packageRoutes=new Map([
 // Older Companions reject unknown routes before CORS. Probing one would
 // look like a network failure and disconnect the entire editor session.
 export function supportsPackageRoute(path,service){
+  if(path===modelRoute('lowerLeg')||path===fileRoute(conversions.lowerLeg.key))return service?.lowerLeg===true
   if(path===libraryRoute||path===libraryStatusRoute)return service?.library===libraryProtocol
   return packageRoutes.has(path)
 }
@@ -80,14 +86,14 @@ export function supportsPackageRoute(path,service){
 export function inventory(present){
   const found=new Set(present)
   return Object.fromEntries(Object.keys(groups).map(id=>{
-    const list=id==='character'?requiredKeys:entries.filter(([,record])=>record.group===id).map(([key])=>key)
+    const list=id==='character'?requiredKeys:groups[id].keys??entries.filter(([,record])=>record.group===id).map(([key])=>key)
     const missing=list.filter(key=>!found.has(key))
     return [id,{count:list.length,bytes:list.reduce((n,key)=>n+files[key].bytes,0),missing}]
   }))
 }
 
 // Only these add-ons can be requested by their legacy asset URLs.
-export const addonPaths=new Map(entries.filter(([key])=>key.startsWith('Addons/')&&(!/\.(txt|json)$/.test(key)||key.startsWith('Addons/accessories/')))
+export const addonPaths=new Map(entries.filter(([key])=>key.startsWith('Addons/')&&(!/\.(txt|json)$/.test(key)||key.startsWith('Addons/accessories/')||footsieKeys.includes(key)))
   .map(([key])=>[key.slice('Addons/'.length),key]))
 export const atlasKey='Addons/anatomy/atlas.json'
 export const contactKey='Addons/stockings/contact.txt'

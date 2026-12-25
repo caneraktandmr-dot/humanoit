@@ -27,6 +27,14 @@ function interpolate(out,a,b,t,join){
   mix(out.raw,a.raw,b.raw,t)
   for(let i=0;i<a.rotations.length;i+=4)Quaternion.slerpFlat(out.rotations,i,a.rotations,i,b.rotations,i,t)
   out.loads=a.loads.map((x,i)=>x+(b.loads[i]-x)*t)
+  if(a.calfMotion)out.calfMotion=a.calfMotion.map((start,i)=>{
+    const end=b.calfMotion?.[i]
+    if(!t||!end)return start
+    const drive={...start.drive}
+    for(const key in drive)drive[key]+=t*(end.drive[key]-drive[key])
+    const glide=(1-t)*(start.glide??0)+t*(end.glide??0)
+    return {drive,glide,fullness:start.fullness+t*(end.fullness-start.fullness)}
+  })
   out.pupil=(a.pupil??0)+((b.pupil??0)-(a.pupil??0))*t
   return out
 }
@@ -107,6 +115,7 @@ export function previewDecoder(body,samples,layouts,stride,track,first=0,items){
     const contact=a.contact&&new Uint8Array(buffer,size*4,a.contactSize)
     const out={index,id,buffer,positions,strain,knit,motion,contact,joints:a.joints.slice(),rotations:a.rotations.slice(),raw:a.raw.slice()}
     interpolate(out,a,next,blend,a.joinContacts?.[step])
+    if(a.feet)out.feet=a.feet
     if(light){
       out.layerKey=light.key
       out.layerShadow=new Uint8Array(buffer,lightOffset,light.size)

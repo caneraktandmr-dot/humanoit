@@ -1,10 +1,12 @@
 import {stockingDetail} from './stocking-pack.js'
 import {presetRegions} from './atelier.js'
 import {setPleats} from './pleated-skirt.js'
+import {draftTrousers,trouserFits,trouserRanges} from './trousers.js'
+import {normalizePattern,validateGathers} from './pattern.js'
 // Bind against the active document at each read. A save replaces the checkpoint
 // while this inspector stays mounted. Imported items may have no checkpoint.
 import {attr,button,div,h,info,pressed,readFile,row,section,select,slider,span,toggle,tool} from '../app/ui.js'
-import {defaultRegion,editRegion,maxBandHeight,maxIndentation,packWardrobe} from './wardrobe.js'
+import {defaultRegion,editRegion,maxBandHeight,maxIndentation,packWardrobe,setBaseCoverage,syncRegions} from './wardrobe.js'
 import {materialControls,shaderOptions,stockingFoldSlot} from './shader-settings.js'
 import {damageHold,damageRegions,surfaceFamily,templates} from './definitions.js'
 import {canUpgradeSheerKnit,upgradeSheerKnit} from './stocking-material.js'
@@ -100,7 +102,11 @@ export function garmentFields(ctx,item,key,active){
   const ui=ctx.clothing,region=item.regions[key],id=item.id
   const edit=(fn,phase='commit',panel=false)=>ctx.edit(s=>{
     const target=find(s,id)
-    if(target)fn(target,s)
+    if(!target)return
+    fn(target,s)
+    // Hidden layers skip the scene's mesh validation. Throw within the same
+    // edit so the editor rolls back invalid spacing and knife-pleat changes.
+    if(target.pattern&&(!target.visible||s.look.clothing===false))validateGathers(target.pattern)
   },phase,{panel})
   const preset=presetRegions(item)
   const initial=Object.fromEntries(Object.keys(item.regions).map(k=>[k,preset?.[k]??defaultRegion(item,k)]))
@@ -153,6 +159,14 @@ export function garmentFields(ctx,item,key,active){
     return [group('Placement',fields('fit',fit))]
   }
   const contents=[]
+  function studioBase(){
+    if(key==='whole')contents.push(group('Studio base',[
+      row('Replaces',select('Replace Studio base',[
+        ['none','Neither'],['top','Top'],['bottom','Bottom'],['both','Both']
+      ],item.baseCoverage??'none',v=>edit(target=>setBaseCoverage(target,v),'commit',true)),'read-row'),
+      info('While visible, this garment hides the selected part of the Studio one-piece. Check openings from all sides.')
+    ]))
+  }
   if(active==='Material'){
     const shader=region.material.shader
     contents.push(div('garment-shader',row('Shader',select('Garment shader',shaderOptions,shader,
@@ -161,7 +175,7 @@ export function garmentFields(ctx,item,key,active){
       button('Upgrade knit response',()=>edit(upgradeSheerKnit,'commit',true),'RefreshCw','secondary small',
         'Apply stretch thinning to all sheer knit regions on this garment. Undo to restore the original appearance.')))
     for(const part of materialControls(shader,region.material.knitVersion)){
-      contents.push(group(part.group,fields('material',part.fields),['Surface','Weave'].includes(part.group)))
+      contents.push(group(part.group,fields('material',part.fields),['Surface','Weave','Textile finish'].includes(part.group)))
     }
   }else if(active==='Contact'){
     const on=region.contact.enabled
@@ -202,6 +216,9 @@ export function garmentFields(ctx,item,key,active){
       const controls=item.type==='sunveil'?physical:physical.filter(d=>!['friction','selfCollision'].includes(d.key))
       contents.push(group('Drape',fields('physical',controls)))
     }
+  }else if(item.type==='projectGarment'){
+    contents.push(info('This garment follows the fitted body surface. Edit its cut in the original mesh.'))
+    studioBase()
   }else if(templates[item.type]?.slot){
     const dimensions={
       ease:item.type==='cargo'?['Ease',-8,36]:['Ease',-5,16],height:[item.type==='knitCrew'?'Front tuck':'Height',0,100],
@@ -270,11 +287,40 @@ export function garmentFields(ctx,item,key,active){
       position(panel,field('offsetZ','Forward',-1000,1000,1,'mm')),
       position(panel,field('rotation','Rotation',-180,180,1,'°'))
     ]))
-    if(key==='whole')contents.push(group('Garment size',fields('fit',[
+    if(key==='whole'&&item.pattern.trousers){
+      const recut=(patch,phase='commit')=>edit(target=>{
+        const old=target.pattern
+        const pattern=draftTrousers(ctx.runtime.root,ctx.model,{...old.trousers,...patch})
+        pattern.spacing=old.spacing
+        for(const panel of pattern.panels){
+          const prev=old.panels.find(p=>p.id===panel.id)
+          for(const key of ['spacing','grain','offsetX','offsetY','offsetZ','rotation']){
+            if(prev?.[key]!=null)panel[key]=prev[key]
+          }
+        }
+        target.pattern=normalizePattern(pattern,'custom',true)
+        syncRegions(target)
+      },phase)
+      const labels={waistHeight:'Waist height',thighEase:'Thigh ease',kneeEase:'Knee ease',hem:'Hem circumference',
+        length:'Length adjustment',break:'Front break',press:'Pressed crease',pleat:'Front pleat',shoe:'Shoe clearance'}
+      const adjust=Object.entries(labels).map(([idKey,label])=>{
+        const [min,max,v]=trouserRanges[idKey]
+        const read=s=>find(s,id)?.pattern?.trousers?.[idKey]??v
+        return number(ctx,field(idKey,label,min,max,1,idKey==='press'?'%':'mm',v),read,
+          (value,phase)=>recut({[idKey]:value},phase))
+      })
+      contents.push(group('Trouser cut',[
+        info('Changing the cut replaces manual pattern edits. Duplicate first to keep them.'),
+        div('garment-actions',Object.entries(trouserFits).map(([name,patch])=>
+          button(name,()=>recut(patch),'','secondary small'))),
+        ...adjust,info('Ease adds room around each leg. Knee ease uses the widest measurement from knee to calf. Rebake to save the new drape.')
+      ]))
+    }else if(key==='whole')contents.push(group('Garment size',fields('fit',[
       {key:'autoSize',label:'Resize to body',type:'boolean',default:item.type!=='custom'},
       field('ease','Ease',-50,100),field('length','Length',25,250,1,'%',100),
       field('offset','Clearance',0,50,.1,'mm',3)
     ])))
+    studioBase()
     if(item.type==='skirt'&&key==='whole'){
       const folds=target=>target?.pattern?.pleats
       const eligible=item.pattern.panels.every(p=>p.points.length===6)
@@ -291,9 +337,22 @@ export function garmentFields(ctx,item,key,active){
           ]:[])
       ]))
     }
+    const distance=s=>panel(find(s,id))?.spacing
+    const setDistance=(v,phase='commit')=>edit(target=>{
+      if(v==null)delete panel(target).spacing
+      else panel(target).spacing=v
+    },phase,v==null||source.spacing==null)
     contents.push(group('Simulation',[
       position(target=>target?.pattern,field('spacing','Particle distance',5,100,1,'mm',item.type==='dress'?34:30)),
-      info('A smaller distance adds detail and increases simulation time.')
+      ...(source?[
+        toggle('Custom panel distance',source.spacing!=null,value=>setDistance(value?find(ctx.s,id).pattern.spacing:undefined)),
+        ...(source.spacing!=null?[number(ctx,field('panelSpacing','Panel distance',5,100,.1,'mm',item.pattern.spacing),
+          s=>distance(s)??find(s,id)?.pattern?.spacing??item.pattern.spacing,setDistance,
+          {saved:distance,restore:base=>setDistance(distance(base))})]:[])
+      ]:[]),
+      info(item.pattern.pleats&&item.pattern.panels.every(p=>p.points.length===6)
+        ?'Knife pleats share rows across panels. The finest required rows apply to the whole skirt.'
+        :'Smaller distances add detail and increase simulation time. Both sides of a seam use the higher stitch count.')
     ]))
     contents.push(group('Fabric properties',[
       ...fields('physical',physical.filter(f=>!['selfCollision','friction'].includes(f.key))),

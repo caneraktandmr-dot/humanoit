@@ -28,7 +28,17 @@ function drawPhoto(ctx,max,square,transparent){
   out.width=square?max:Math.round(w*scale)
   out.height=square?max:Math.round(h*scale)
   const g=out.getContext('2d')
-  if(!transparent)paintBackground(ctx,g,out)
+  if(!transparent){
+    const view=stage.camera?.view
+    if(view?.enabled){
+      // Keep the original backdrop registration on a cropped frustum.
+      g.save()
+      g.scale(out.width/view.width,out.height/view.height)
+      g.translate(-view.offsetX,-view.offsetY)
+      paintBackground(ctx,g,{width:view.fullWidth,height:view.fullHeight})
+      g.restore()
+    }else paintBackground(ctx,g,out)
+  }
   if(square&&(stage.cropGate||ctx.isolatedHands&&w<h)){
     const fit=max/Math.max(w,h),width=w*fit,height=h*fit
     g.drawImage(image,(max-width)*.5,(max-height)*.5,width,height)
@@ -83,19 +93,26 @@ export function captureVideo(ctx,{seconds=4,fps=30}={}){
   })
 }
 export function thumbnail(ctx){
+  const restoreGroom=ctx.groomInspection?.suspend()
   try{return photo(ctx,240,true).toDataURL('image/jpeg',.88)}
-  finally{if(ctx.dom?.references?.active)ctx.stage.render()}
+  finally{
+    restoreGroom?.()
+    const debug=ctx.s.look.fiberDebug
+    if(ctx.dom?.references?.active||!restoreGroom&&debug&&debug!=='off')ctx.stage.render()
+  }
 }
 export function capture(ctx,{size=preference('captureSize'),transparent=preference('transparentPNG')}={}){
   return new Promise((resolve,reject)=>{
     const {stage}=ctx,{renderer}=stage
     const res=[2048,3840,6144].includes(size)?Math.min(size,renderer.capabilities.maxTextureSize):0
     const floors=stage.floors||[stage.floor.floor],show=floors.map(floor=>floor.visible)
+    const restoreGroom=ctx.groomInspection?.suspend()
     try{
       if(transparent)for(const floor of floors)floor.visible=false
       const canvas=photo(ctx,Infinity,false,transparent,res)
       canvas.toBlob(v=>v?resolve(v):reject(Error('PNG encoding failed')),'image/png')
     }finally{
+      restoreGroom?.()
       floors.forEach((floor,i)=>floor.visible=show[i])
       stage.render()
     }

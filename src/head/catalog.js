@@ -1,8 +1,9 @@
 import {starter} from '../content/starter.js'
 import {browMuscles} from './brow-muscles.js'
-// Licensed editor states are listed
-// separately in head.nativePresets by library.js.
-export const presets=Object.fromEntries(starter.faces.map(({id,...recipe})=>[id,recipe]))
+// A presentation rig can be applied from the Face library but is not an
+// independent Creator shape for precision editing or blending.
+export const faceCards=Object.fromEntries(starter.faces.map(({id,...card})=>[id,card]))
+export const presets=Object.fromEntries(Object.entries(faceCards).filter(([,card])=>!card.base))
 
 // Retired identities still supply the original shape for saves and blend layers.
 export const allPresets={
@@ -22,6 +23,7 @@ export function selectedPreset(head){
 }
 
 function presetShape(id){
+  id=faceCards[id]?.base??id
   const settings=allPresets[id]?.settings
   return settings?{...structuredClone(settings),recipe:id}:{preset:id}
 }
@@ -71,6 +73,7 @@ export const semantics=[
   ['Jaw and chin','chinWidth','Chin width',[5542,6.2,0,0],[10985,3,0,0]],
   ['Ears','earSize','Ear size',['ear_L',0,0,0,.14]],
   ['Ears','earHeight','Ear height',['ear_L',0,5.6,0]],
+  ['Ears','earDepth','Ear position · back / forward',['ear_L',0,0,8]],
   ['Ears','earAngle','Ear angle',['ear_L',1,0,0,0,0,-9],[8020,3,0,0],[8143,3,0,0]]
 ]
 const def=(id,label,group,min=-100,max=100,step=1,value=0)=>({id,label,group,min,max,step,default:value})

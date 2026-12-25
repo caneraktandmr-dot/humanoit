@@ -1,8 +1,13 @@
+import {checkPipelines,isFillPipeline} from '../studio/preview-pipelines.js'
+import {checkContour} from '../epic/contour.js'
+import {checkProportions} from '../epic/proportions.js'
 import {checkNeckFit} from '../survey/neck.js'
 import {tx} from './project-library.js'
 import {athleticKey} from '../epic/definition.js'
 export {listProjects} from './project-library.js'
 import {voiceSlot,checkVoice} from '../motion/voice.js'
+import {dnaAttachment} from '../character/identity-format.js'
+import {performanceSlot,checkPerformance} from '../motion/performance-take.js'
 import {restProfile} from '../extremities/rest-profile.js'
 import {checkedFootDetail} from '../extremities/foot-detail.js'
 import {checkedHandDetail} from '../extremities/hand-detail.js'
@@ -11,13 +16,20 @@ import {checkSmoothing} from '../head/smoothing.js'
 import {outfitName} from '../clothing/outfits.js'
 import {samePose} from '../clothing/rest-fit.js'
 import {captureFace} from './face-recipe.js'
-import {normalizeWardrobe,packWardrobe} from '../clothing/wardrobe.js'
+import {normalizeWardrobe} from '../clothing/wardrobe.js'
+import {checkWardrobeSize,wardrobeBudget} from '../clothing/wardrobe-size.js'
+export {checkWardrobeSize}
 import {checkFaceSteps} from '../head/operations.js'
+import {web} from '../platform/host.js'
+import {normalizeSavedProject} from './legacy-project.js'
 import {detachRig,rigSlots,validateRig} from '../rig/schema.js'
-import {checkedSides} from '../portrait/eye-settings.js'
+import {checkedSides,validatePupilResponse} from '../portrait/eye-settings.js'
 import {namedFeatures,dentalSettings,lashSettings} from '../portrait/head-properties.js'
 import {unpackFaceMap} from '../skin/face-map.js'
 import {libraryId} from '../skin/parameters.js'
+import {checkPartOffsets,migratePartOffsets} from '../head/part-offsets.js'
+import {checkPerformanceValues,readFidelity} from '../portrait/fidelity-file.js'
+import {normalizePosed,posedSlots,posedDefaults,validatePoseCharts} from '../skin/posed-settings.js'
 import {validateLipLook} from '../lips/map.js'
 import {checkedLipPreset} from '../lips/recipe.js'
 import {checkedMakeup,namedMakeup} from '../portrait/makeup.js'
@@ -34,6 +46,7 @@ import {normalizeCloseLights} from '../studio/close-light.js'
 import {readViewpoint} from '../studio/view.js'
 import {validateGroom,retiredCut} from '../hair-studio/curves.js'
 import {project,names,faceSettings,lookFor,presetsFor} from './models.js'
+import {donorsFor} from './studio-presets.js'
 import {poses as momentumPoses} from '../body/parameters.js'
 import {presets,poses} from '../epic/index.js'
 import {defaultRanges} from '../epic/ranges.js'
@@ -115,10 +128,18 @@ export function normalizeProject(input,library){
     if(lipMap!==undefined)maps.lipMap=lipMap
     ordinary.look=look
   }
+  // Fixed-size binary offsets, like skin charts, exceed the string budget.
+  const offsets=ordinary.head?.partOffsets
+  if(offsets!==undefined){
+    checkPartOffsets(offsets)
+    ordinary.head={...ordinary.head}
+    delete ordinary.head.partOffsets
+  }
   const source=safe(ordinary)
+  if(offsets!==undefined)source.head.partOffsets={...offsets}
   if(plain(source.look))Object.assign(source.look,maps)
   const engine=source.engine==='momentum'?'momentum':'epic'
-  const key=source.preset||'neutral'
+  const key=engine==='epic'&&source.version===3&&source.preset==='petite'?'asian':source.preset||'neutral'
   const native=engine==='epic'&&okKey(key)?library?.get(key):null
   if(!native&&key!=='neutral'&&!presetsFor(engine).includes(key))throw Error('This project references an unavailable preset')
   const base=native?nativeProject(native):project(key,engine)
@@ -133,7 +154,7 @@ export function normalizeProject(input,library){
     s.lipLibrary=lipLibrary.map(checkedLipPreset)
     if(new Set(s.lipLibrary.map(row=>row.id)).size!==s.lipLibrary.length)throw Error('Duplicate lip preset identifier.')
   }
-  if(engine==='epic'&&source.startClip==='SunDance')s.startClip=source.startClip
+  if(engine==='epic'&&(source.startClip==='SunDance'||source.startClip==='Footsie'))s.startClip=source.startClip
   if(wardrobe!=null){
     if(engine!=='epic')throw Error('An editable wardrobe needs the MetaHuman body.')
     s.wardrobe=normalizeWardrobe(wardrobe)
@@ -149,8 +170,12 @@ export function normalizeProject(input,library){
   const viewpoint=readViewpoint(source.viewpoint)
   if(viewpoint)s.viewpoint=viewpoint
   for(const k of core)s[k]={...base[k],...(plain(source[k])?source[k]:{})}
+  Object.assign(s.look,readFidelity(s.look))
+  const posed=normalizePosed(s.look)
+  for(const key of Object.keys(posedDefaults))if(Object.hasOwn(s.look,key))s.look[key]=posed[key]
   // Older projects carried an unused default donor even when no blend was applied.
-  const available=id=>presetsFor(engine).includes(id)||okKey(id)&&library?.get(id)
+  const donors=donorsFor(engine)
+  const available=id=>donors.includes(id)||okKey(id)&&library?.get(id)
   if(!s.blend.raw&&!available(s.blend.key)){
     if(s.blend.amount)throw Error('This project references an unavailable preset for blending')
     // Rig signatures include the original serialized blend, even at zero weight.
@@ -168,6 +193,15 @@ export function normalizeProject(input,library){
   const canBlend=id=>available(id)||(engine==='epic'&&id===athleticKey)
   if(Array.isArray(s.layers)&&s.layers.some(layer=>layer?.sources?.some?.(row=>!canBlend(row?.key))))
     throw Error('This project references an unavailable preset for blending')
+  // A development build used the numeric Reference contour sculpt's key.
+  // Only migrate nested profiles. Keep existing custom leg sculpts intact.
+  if(plain(s.detail.contour)){
+    s.detail.localContours??=s.detail.contour
+    delete s.detail.contour
+  }
+  if('localContours' in s.detail)checkContour(s.detail.localContours)
+  if('proportions' in s.detail)checkProportions(s.detail.proportions)
+  if('proportionVersion' in s.detail&&s.detail.proportionVersion!==2)throw Error('Unsupported body proportion version.')
   if('muscleDefinition' in s.detail){
     const v=s.detail.muscleDefinition
     if(!Number.isFinite(v)||v<0||v>100)throw Error('Invalid muscle definition')
@@ -189,6 +223,7 @@ export function normalizeProject(input,library){
   }
   if(s.look.creatorEyes)s.look.creatorEyes=checkedPair(s.look.creatorEyes)
   if(s.look.eyeSides)s.look.eyeSides=checkedSides(s.look.eyeSides)
+  validatePupilResponse(s.look)
   if(source.look&&source.look.creatorMakeup==null){
     delete s.look.creatorMakeup;delete s.look.makeupBase
   }
@@ -214,8 +249,10 @@ export function normalizeProject(input,library){
   checkFaceSteps(s.head)
   if(!plain(s.head.teeth))s.head.teeth={}
   if(source.head&&source.head.teeth==null)s.head.teeth={}
+  delete s.head.faceFidelity
+  checkPerformanceValues(s.head)
   checkDentalIdentity(s.head)
-  checkSmoothing(s.head.smoothing)
+  checkSmoothing(s.head.smoothing,s.head.localSmoothing)
   checkNeckFit(s.head.neckFit)
   if(source.head&&source.head.lashes==null)s.head.lashes='default'
   s.digits={...s.digits,left:{...s.digits.left},right:{...s.digits.right}}
@@ -248,7 +285,17 @@ export function normalizeProject(input,library){
     if(!Number.isFinite(source.poseGround)||Math.abs(source.poseGround)>4)throw Error('Invalid pose ground height.')
     s.poseGround=source.poseGround
   }
+  if(engine==='epic'&&source.fittedArms===true)s.fittedArms=true
   if(source.keepRootHeight===true&&s.poseOffsets)s.keepRootHeight=true
+  if(engine==='epic'&&s.keepRootHeight&&source.footContact!=null){
+    const support={}
+    for(const [field,max] of [['compression',.01],['previousLoad',1]]){
+      const {left,right}=source.footContact[field]??{}
+      if(![left,right].every(x=>Number.isFinite(x)&&x>=0&&x<=max))throw Error('Invalid retained foot contact.')
+      support[field]={left,right}
+    }
+    s.footContact=support
+  }
   if(s.look.quality)s.look.quality=verifiedQuality(s.look.quality)
   normalizeCloseLights(s.look)
   if('footDetail' in s.look){
@@ -261,7 +308,7 @@ export function normalizeProject(input,library){
     if(engine==='epic'&&Object.keys(detail).length)s.look.handDetail=detail
     else delete s.look.handDetail
   }
-  for(const key of ['mapFaceStrength','mapBodyStrength'])if(key in s.look)s.look[key]=clamp(Number(s.look[key])||0,0,100)
+  for(const key of ['mapFaceStrength','mapFaceDetail','mapBodyStrength'])if(key in s.look)s.look[key]=clamp(Number(s.look[key])||0,0,100)
   if('glutes' in s.detail){
     const validated=gluteSettings(s.detail.glutes)
     if(validated)s.detail.glutes=validated
@@ -279,7 +326,10 @@ export function normalizeProject(input,library){
   s.name=s.name.trim().slice(0,80)||base.name
   if(!Object.hasOwn(engine==='momentum'?momentumPoses:poses,s.pose))s.pose=base.pose
   if(!['nocturne','sand','daylight','graphite','softbox'].includes(s.look.light))s.look.light='nocturne'
-  if(!['clay','wire','rig','studio'].includes(s.look.shade))s.look.shade='studio'
+  checkPipelines(s.look)
+  for(const key of ['animeFace','drawingFit','calibrateDrawings','sideArmPose']){
+    if(typeof s.look[key]!=='boolean')delete s.look[key]
+  }
   if(source.clothing!==undefined)s.look.clothing=source.clothing!==false
   if(source.engine==null&&!source.ranges&&Object.hasOwn(presets,key)){
     // Legacy prototypes incorrectly used every preset input as a lock.
@@ -306,20 +356,22 @@ export function normalizeProject(input,library){
   s.ranges.multiplier=clamp(+s.ranges.multiplier||2.5,1,5)
   s.bodyDelta=clamp(Number.isFinite(s.bodyDelta)?s.bodyDelta:1,0,1)
   s.amount=clamp(Number.isFinite(+s.amount)?+s.amount:100,0,100)
-  const slots=['outer','head','bottom','body','face','groom',...textureSlots,...legacyTextureSlots,...materialFiles,...referenceSlots,...rigSlots]
+  const slots=['outer','head','bottom','body','face','groom',...textureSlots,...posedSlots,...legacyTextureSlots,...materialFiles,...referenceSlots,...rigSlots]
   for(const [slot,x] of Object.entries(s.attachments)){
     if(!plain(x)||typeof x.id!=='string'||!/^[0-9a-f]{64}$/.test(x.id))throw Error('Invalid attachment reference')
     if(voiceSlot(slot))checkVoice(slot,x)
+    else if(performanceSlot(slot))checkPerformance(slot,x)
     else if(!slots.includes(slot))throw Error('Invalid attachment reference')
   }
+  validatePoseCharts(s.attachments)
   validateRig(s)
-  for(const slot of referenceSlots)if(s.attachments[slot])validateReference(s.attachments[slot])
+  for(const slot of referenceSlots)if(s.attachments[slot])validateReference(s.attachments[slot],slot)
   if(s.look.hair==='studio'||s.look.groom)validateGroom(s.look.groom,!!s.attachments.groom,{project:true})
   if(s.look.hair==='studio'&&retiredCut(s.look.groom.cut))s.look.hair='none'
   return s
 }
 export function legacyDraft(){return json(current)||json('forma.preview.3')||json('forma.preview.2')||json('forma.live')}
-// Only remember the library selection. Edits stay in the open tab until Save.
+// Only remember the library selection here. Assistant recovery is tab-specific.
 const selection='forma.savedProjectId'
 export function lastSavedProject(records){
   const id=json(selection)??legacyDraft()?.resetPoint?.id
@@ -344,15 +396,6 @@ export function forkProjectHistory(from,id){
   return tx('assets','readwrite',assets=>copyRecent(assets,from,id))
 }
 
-// Measure the actual serialized wardrobe, including shared images only once.
-// The editor checks the proposed replacement here before committing a bake.
-const wardrobeBudget=32e6
-export function checkWardrobeSize(wardrobe){
-  const data=packWardrobe(wardrobe)
-  const bytes=strToU8(JSON.stringify(data))
-  if(bytes.length>wardrobeBudget)throw Error('Reduce garment textures or layers to keep the wardrobe under 32 MB.')
-  return {data,bytes}
-}
 export async function saveProject(state,thumb,id=crypto.randomUUID(),copyHistory=false,cloth=[]){
   // Use the same wardrobe version locally as in the portable project.
   if(state.wardrobe)state={...state,wardrobe:checkWardrobeSize(state.wardrobe).data}
@@ -422,7 +465,9 @@ async function digest(bytes){
   return Array.from(hash,n=>n.toString(16).padStart(2,'0')).join('')
 }
 export async function saveAsset(bytes,name,metadata={}){
-  const id=await digest(bytes)
+  return storeAsset(await digest(bytes),bytes,name,metadata)
+}
+async function storeAsset(id,bytes,name,metadata){
   await tx('assets','readwrite',t=>t.put(bytes,id))
   return {id,name:name.slice(0,144),...metadata}
 }
@@ -492,7 +537,13 @@ export function checkedFace(row){
 export function checkedRecipe(row){
   // Reuse the editor's existing decoders for controls and the fixed-size
   // pigment map. No recursive collections or attachment references.
-  return captureFace(normalizeProject({engine:'epic',preset:'neutral',head:row.head,look:{...row.look,...row.lighting}}))
+  const face=captureFace(normalizeProject({engine:'epic',preset:'neutral',head:row.head,look:{...row.look,...row.lighting}}))
+  if(row.recommendedFill===undefined)delete face.recommendedFill
+  else{
+    if(!isFillPipeline(row.recommendedFill))throw Error('Invalid face render pipeline.')
+    face.recommendedFill=row.recommendedFill
+  }
+  return face
 }
 export async function listFaces(){
   const rows=await tx('assets','readonly',t=>t.getAll(IDBKeyRange.bound('face:','face:~')))
@@ -565,10 +616,7 @@ export async function projectFiles(s){
   return files
 }
 export function assemblyIncludesProject(s){
-  return ['body','face'].every(slot=>{
-    const source=s.attachments?.[slot]
-    return !source||source.format==='creator-'+slot
-  })
+  return !['body','face'].some(slot=>dnaAttachment(slot,s.attachments?.[slot]))
 }
 
 // An imported identity cannot be reopened faithfully without its source.
@@ -587,10 +635,38 @@ export async function assemblyProjectFiles(s,read=getAsset){
 
 export async function bundle(s,thumbnail){
   const files=await projectFiles(s)
-  if(thumbnail)files['thumbnail.jpg']=Uint8Array.from(atob(thumbnail.split(',')[1]),c=>c.charCodeAt(0))
   for(const item of Object.values(s.attachments||{}))files['assets/'+item.id]=new Uint8Array(await getAsset(item.id))
-  return zipSync(files,{level:1})
+  if(thumbnail)files['thumbnail.jpg']=Uint8Array.from(atob(thumbnail.split(',')[1]),c=>c.charCodeAt(0))
+  // Transfer the freshly serialized files and IndexedDB asset copies, but
+  // leave any shared migration record buffers on the main thread.
+  const transfer=Object.values(files).map(bytes=>bytes.buffer)
+  if(web&&s.engine==='epic'&&(s.attachments?.body||s.attachments?.face)){
+    const {includeMigration}=await import('../character/project-migration.js')
+    await includeMigration(s,files)
+  }
+  if(typeof Worker==='undefined')return zipSync(files,{level:1})
+  const worker=new Worker(new URL('./project-zip-worker.js',import.meta.url),{type:'module'})
+  try{
+    return await new Promise((resolve,reject)=>{
+      worker.onmessage=event=>resolve(event.data)
+      worker.onerror=worker.onmessageerror=()=>reject(Error('Could not compress this project.'))
+      worker.postMessage(files,transfer)
+    })
+  }finally{worker.terminate()}
 }
+const migrations=new WeakSet()
+export const needsPrivateCopy=state=>migrations.has(state)
+async function prepareOlderProject(state,files,changed){
+  if(import.meta.env?.HUMANOIT_PROFILE_ONLY&&await migratePartOffsets(state.head))changed=true
+  const paint=textureSlots.some(k=>state.attachments[k]&&!state.attachments[k].chart)
+  if(state.attachments.body||state.attachments.face||paint){
+    const {prepareMigration}=await import('../character/project-migration.js')
+    if(await prepareMigration(state,files,paint))changed=true
+  }
+  if(changed)migrations.add(state)
+  return state
+}
+
 export async function readProject(bytes,library,{referencesOnly=false,faceOnly=false}={}){
   if(bytes.byteLength>256e6)throw Error('The project is too large to load in this browser')
   if(bytes[0]===80&&bytes[1]===75){
@@ -603,8 +679,9 @@ export async function readProject(bytes,library,{referencesOnly=false,faceOnly=f
       return true
     }})
     if(!files['project.json'])throw Error('The ZIP has no Humanoit project')
-    const doc=readDocument(files['project.json'])
-    if(faceOnly)return normalizeProject(doc,library)
+    let doc=readDocument(files['project.json'])
+    const previous=doc.preset
+    if(faceOnly)return normalizeSavedProject(doc,library,normalizeProject)
     if(doc?.faceLibraryHash!==undefined||files['faces.json']){
       const data=files['faces.json']
       if(!data||await digest(data)!==doc?.faceLibraryHash)throw Error('The face library is incomplete.')
@@ -623,17 +700,25 @@ export async function readProject(bytes,library,{referencesOnly=false,faceOnly=f
       doc.wardrobe=JSON.parse(strFromU8(data))
       delete doc.wardrobeHash
     }
-    const s=normalizeProject(doc,library)
+    if(web&&!referencesOnly&&doc.version===3&&doc.engine==='epic'&&!doc.rig&&
+      /^ue:[a-zA-Z0-9_-]+$/.test(doc.preset)&&!library?.get(doc.preset)){
+      const {recoverWithCopy}=await import('./project-recovery.js')
+      doc=await recoverWithCopy(doc,files)
+    }
+    const s=await normalizeSavedProject(doc,library,normalizeProject)
     for(const [slot,item] of Object.entries(s.attachments)){
       if(referencesOnly&&!referenceSlots.includes(slot))continue
       const asset=files['assets/'+item.id]
       if(!asset||await digest(asset)!==item.id)throw Error('A project attachment is incomplete')
-      await saveAsset(asset,item.name)
+      await storeAsset(item.id,asset,item.name)
     }
+    if(web&&!referencesOnly&&s.engine==='epic')return prepareOlderProject(s,files,s.preset!==previous)
     return s
   }
   if(referencesOnly)throw Error('Choose a bundled project with reference images.')
-  return normalizeProject(readDocument(bytes),library)
+  const doc=readDocument(bytes)
+  const state=await normalizeSavedProject(doc,library,normalizeProject)
+  return web&&!faceOnly&&state.engine==='epic'?prepareOlderProject(state,{},doc.preset!==state.preset):state
 }
 export const projectExtension='.humanoit'
 export const projectTypes=projectExtension+',.ultrahuman,.forma'

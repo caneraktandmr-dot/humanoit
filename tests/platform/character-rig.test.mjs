@@ -38,9 +38,9 @@ test('rig staging rejects missing, truncated and linked source files before invo
   await assert.rejects(run({[first]:'relative'}),/Missing rig input/)
   await writeFile(source,'test')
   await assert.rejects(run({[first]:source}),/Incompatible rig input/)
-  let linked=true
-  try{await symlink(source,link,'file')}
-  catch(error){if(error.code==='EPERM'||error.code==='ENOTSUP')linked=false;else throw error}
+  let linked=false
+  try{await symlink(source,link,'file');linked=true}
+  catch(error){if(process.platform!=='win32'||error.code!=='EPERM')throw error}
   if(linked)await assert.rejects(run({[first]:link}),/Incompatible rig input/)
   assert.deepEqual((await readdir(dir)).sort(),linked?['link','small']:['small'])
 })

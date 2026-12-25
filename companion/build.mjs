@@ -6,6 +6,7 @@ import {build} from 'esbuild'
 import {buildMac} from './macos/build.mjs'
 import {buildWindows} from './windows/build.mjs'
 import {digest,installRuntime,targets} from './runtimes.mjs'
+import pkg from '../package.json' with {type:'json'}
 import {editorOrigin} from './server.mjs'
 
 const root=fileURLToPath(new URL('../',import.meta.url))
@@ -22,38 +23,47 @@ const read=async name=>readFile(await checkedSource(name),'utf8')
 // Do not copy the checkout recursively. A developer machine can contain
 // credentials, private character packs, exports and local Python environments.
 const sources=[
-  'companion/main.mjs','companion/ports.mjs','companion/native.mjs','companion/server.mjs','companion/pairing.mjs',
-  'services/companion-install.mjs','services/character-catalog.mjs','services/character-pins.json','services/character-download.mjs','services/character-install.mjs',
+  'companion/main.mjs','companion/update.mjs','companion/ports.mjs','companion/native.mjs','companion/server.mjs','companion/pairing.mjs',
+  'services/humanoit-home.mjs','services/character-catalog.mjs','services/character-pins.json','services/character-download.mjs','services/character-install.mjs',
   'services/character-maps/index.mjs','services/character-maps/bake.mjs','services/character-maps/recipe.json',
   'services/managed-python.mjs',
   'services/character-tools/setup.mjs','services/character-tools/python.mjs','services/character-tools/projection.py','services/character-tools/results.mjs',
-  ...['macos-arm64','macos-x64','windows-x64','linux-x64'].map(name=>'services/character-tools/'+name+'.txt'),
+  ...['macos-arm64','macos-x64','windows-x64','linux-x64','linux-arm64'].map(name=>'services/character-tools/'+name+'.txt'),
   'services/character-head/index.mjs','services/character-head/convert.py',
   ...['rig','dna'].flatMap(group=>['index.mjs','convert.py','recipe.json'].map(file=>'services/character-'+group+'/'+file)),
   'src/math/mesh.js','src/platform/portrait-pigment.js','services/package-download.mjs','services/safe-hair-package.mjs',
   'services/content-catalog.mjs','services/accessory-catalog.json','services/content-store.mjs','services/package-catalog.mjs','services/anatomy-source.mjs','services/package-service.mjs','services/package-store.mjs','services/pack-files.json',
   'services/epic-paths.mjs','services/epic-runtime.json','services/epic-tables.json',
-  'services/cloth-bake.mjs','services/speech.mjs','services/api-keys.mjs','services/hair-studio.mjs','services/lips.mjs','services/portrait-acting-studio.mjs',
+  'services/cloth-bake.mjs','services/speech.mjs','services/api-keys.mjs','services/gcloud.mjs','services/wizard.mjs','services/hair-studio.mjs','services/lips.mjs','services/portrait-acting-studio.mjs',
   'scripts/hair-studio/turnaround.mjs','services/safe-hair.mjs','scripts/hair-studio/safe-hair.py',
   'services/safe-hair-setup.mjs','services/safe-hair-assets.mjs','services/safe-hair-python.mjs',
   'scripts/hair-studio/build-safe-template.py','public/licenses/SAFE-Hair.txt',
   ...['macos-arm64','macos-x64','windows-x64','windows-cuda'].map(name=>'services/hair-python/'+name+'.txt'),
   'scripts/speech/metahuman.py','scripts/speech/requirements.txt',
-  ...['solve.py','body.py','body.cpp','fold.py','knit_motion.py','pullover.py','apple_optimizer.py','garment.py','garment_portable.py','setup.sh']
+  ...['solve.py','body.py','body.cpp','fold.py','knit_motion.py','pullover.py','apple_optimizer.py','garment.py','garment_portable.py','garment_cuda.py','setup.sh','paths.sh']
     .map(file=>'scripts/cloth-bake/'+file),
   ...['lime','magenta'].flatMap(key=>['front','back','wearerLeft','wearerRight'].map(view=>'public/hair-bust/'+key+'-'+view+'.png')),
-  'mcp/SKILL.md','AUTHORS','LICENSE','LICENSES.md','public/body/NOTICE.txt','public/body/LICENSE.txt',
+  'skills/humanoit-clothing/references/materials.md','skills/humanoit-clothing/SKILL.md',
+  'skills/humanoit-hair/references/photo.md',
+  'skills/humanoit-hair/references/beard.md','mcp/SKILL.md',...['wizard','fitting','body','hands','feet','face','tripo','smoothing','stylization','anime'].map(name=>'skills/humanoit-'+name+'/SKILL.md'),
+  'skills/humanoit-fitting/references/first-pass.md','skills/humanoit-face/references/style.md','AUTHORS','LICENSE','LICENSES.md','public/body/NOTICE.txt','public/body/LICENSE.txt',
   'public/hair-solver/NOTICE.txt','public/hair-solver/LICENSE',
-  ...['index.html','Humanoit.txt','Unreal-Engine.txt','OpenRigLogic.txt','NixieFX.txt','BodyParts3D.txt',
+  ...['index.html','GroomLab-LICENSE.txt','GroomLab-NOTICE.txt','Humanoit.txt','Unreal-Engine.txt','OpenRigLogic.txt','NixieFX.txt','BodyParts3D.txt',
     'MediaPipe.txt','Native-Web.txt','SeparableSSS.txt','Dependencies.txt'].map(file=>'public/licenses/'+file)
 ]
 
 // Use the actual bundle graph, including transitive packages the browser
 // build does not use. Never ship all of node_modules or host-native addons.
-const entries=['mcp/server.mjs','services/package-convert.mjs','services/character-body/index.mjs','services/character-head/archive.mjs',
-  'services/character-tools/archive.mjs']
-const bundledSources=new Set([...entries,'services/anatomy-source.mjs','companion/ports.mjs','mcp/bridge.mjs','src/automation/protocol.js',
-  'src/automation/controls-protocol.js','src/automation/files-protocol.js','src/automation/fit-protocol.js','src/platform/project-file.js',
+const entries=['companion/unpack.mjs','mcp/server.mjs','services/package-convert.mjs','services/character-body/index.mjs','services/character-head/archive.mjs',
+  'services/character-tools/archive.mjs','services/projects.mjs']
+const bundledSources=new Set([...entries,'services/humanoit-home.mjs','src/platform/hairstyles.js','services/anatomy-source.mjs','companion/ports.mjs','mcp/bridge.mjs','mcp/paired-editor.mjs','mcp/discovery.mjs','src/automation/protocol.js',
+  'src/clothing/shader-settings.js','src/automation/garment-maps-protocol.js','src/automation/sewing-protocol.js',
+  'src/automation/garment-fit-protocol.js','src/automation/garment-capture-protocol.js',
+  'src/automation/garment-import-protocol.js','src/automation/garment-bake-protocol.js',
+  'src/automation/wizard-protocol.js','src/automation/groom-protocol.js','src/automation/outfit-protocol.js',
+  'src/automation/face-groom-protocol.js',
+  'src/automation/tool-catalog.js','src/automation/hair-guidance.js','src/automation/design-protocol.js','src/hair-studio/design/schema.js',
+  'src/studio/preview-fields.js','src/automation/controls-protocol.js','src/automation/files-protocol.js','src/rig/bone-names.js','src/automation/fit-protocol.js','src/automation/headfit-protocol.js','src/platform/project-file.js',
   ...['dna','geometry','rig','archive'].map(name=>'services/character-body/'+name+'.mjs')])
 
 async function bundleMcp(stage){
@@ -107,12 +117,12 @@ export async function stageShared(stage,origin){
     await mkdir(dirname(destination),{recursive:true})
     await copyFile(source,destination)
   }
-  await writeFile(join(stage,'package.json'),json({private:true,type:'module'}))
+  await writeFile(join(stage,'package.json'),json({private:true,type:'module',version:pkg.version}))
   if(origin)await writeFile(join(stage,'companion/origin.json'),json({origin}))
   await bundleMcp(stage)
   // A bundled module may parse differently from its source after a dependency
   // update. Exercise the actual entry point before creating any downloads.
-  for(const path of ['package-convert.mjs','character-body/index.mjs','character-install.mjs','character-tools/setup.mjs',
+  for(const path of ['package-convert.mjs','projects.mjs','character-body/index.mjs','character-install.mjs','character-tools/setup.mjs',
     ...['head','rig','dna','maps'].map(group=>'character-'+group+'/index.mjs')]){
     await import(pathToFileURL(join(stage,'services',path)))
   }
@@ -143,7 +153,7 @@ async function packageCompanions(selected){
       downloads.push({platform,arch,label,file:basename(zip),size:(await stat(zip)).size,sha256:await digest(zip)})
       await rm(stage,{recursive:true})
     }
-    await writeFile(join(work,'manifest.json'),json({protocol:1,downloads}))
+    await writeFile(join(work,'manifest.json'),json({protocol:1,version:pkg.version,downloads}))
     for(const {file} of downloads)await rename(join(work,file),join(output,file))
     await rename(join(work,'manifest.json'),join(output,'manifest.json'))
     console.log('Wrote '+join(output,'manifest.json'))

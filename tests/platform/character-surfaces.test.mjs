@@ -68,18 +68,26 @@ test('the retired surface route cannot install or expose old palettes and masks'
   }
 })
 
-test('each official face has a distinct portrait in the web build without a private pack',async()=>{
+test('official faces and illustrated starters have distinct bundled or pinned portraits without a private pack',async()=>{
   const {starter}=await import('../../src/content/starter.js')
   const {facePackages}=await import('../../src/content/character-library.js')
-  const ids=[...starter.faces,...facePackages].map(item=>item.id)
+  const {libraryObjects,objectName}=await import('../../services/content-catalog.mjs')
+  const faces=[...starter.faces,...facePackages]
+  const pinned=faces.filter(item=>item.preview)
+  const portraits=faces.filter(item=>!item.preview).map(item=>'thumbs/faces/'+item.id+'.webp')
+  for(const body of starter.bodies)if(body.thumb)portraits.push(body.thumb.replace(/^\.\//,''))
   const assets=(await readFile('services/web-assets.txt','utf8')).split(/\r?\n/)
   const images=new Set()
-  for(const id of ids){
-    const path='thumbs/faces/'+id+'.webp'
+  for(const path of portraits){
     assert.ok(assets.includes(path),path)
     const bytes=await readFile('public/'+path)
-    assert.equal(bytes.toString('ascii',8,12),'WEBP',id)
+    assert.equal(bytes.toString('ascii',8,12),'WEBP',path)
     images.add(createHash('sha256').update(bytes).digest('hex'))
   }
-  assert.equal(images.size,ids.length)
+  for(const {id,preview} of pinned){
+    assert.ok(!assets.includes('thumbs/faces/'+id+'.webp'))
+    assert.deepEqual(libraryObjects.get(objectName(preview)),preview)
+    images.add(preview.sha256)
+  }
+  assert.equal(images.size,portraits.length+pinned.length)
 })

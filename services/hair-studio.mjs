@@ -1,11 +1,10 @@
-import {execFile} from 'node:child_process'
-import {promisify} from 'node:util'
-import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {mkdir,readFile,writeFile,rename} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {turnaround} from '../scripts/hair-studio/turnaround.mjs'
 import {providerConfig} from './api-keys.mjs'
+import {gcloudToken} from './gcloud.mjs'
+import {humanoitPaths} from './humanoit-home.mjs'
 import {safeHairService} from './safe-hair.mjs'
 
 const tripo='https://openapi.tripo3d.ai/v3'
@@ -39,7 +38,7 @@ export function createService(env,dir,fetcher=fetch){
     const googleKey=env.GEMINI_API_KEY
     if(!googleKey&&!project)throw Error('Add your Gemini key in Settings → Nano Banana.')
     if(!prompt?.trim()||prompt.length>1200||!Number.isInteger(variant)||variant<0||variant>3)throw Error('Invalid design request')
-    const token=googleKey?null:env.FORMA_GOOGLE_TOKEN||(await promisify(execFile)('gcloud',['auth','print-access-token']).catch(()=>{throw Error('Sign in to gcloud for the selected Gemini project.')})).stdout.trim()
+    const token=googleKey?null:env.FORMA_GOOGLE_TOKEN||await gcloudToken()
     const directions=['Match the description closely.','Explore the sweep of the fringe.','Explore the crown volume and outline.','Explore the layering of the ends.']
     const text='Design a single realistic wearable wig. '+prompt+'. '+directions[variant]+' Preserve every explicit constraint. '+(reference?'Use the reference hairstyle as a starting point. ':'')+'Isolated wig only on an invisible head form. Front view, natural broad studio light, distinct locks, transparent background, full silhouette, square crop with margins. Absolutely no person, skin, face, ears, stand, neck, text, accessories or contact sheet.'
     const parts=reference?[{inlineData:imageData(reference)}]:[]
@@ -156,10 +155,11 @@ export function createService(env,dir,fetcher=fetch){
 }
 function setup(server){
   const env=providerConfig(server)
-  const service=createService(env,join(homedir(),'.forma','hair-jobs'))
+  const service=createService(env,humanoitPaths().hairJobs)
   const safe=safeHairService()
   // A closed panel can resume its job. A stopped Companion releases its workers.
   server.httpServer?.once('close',safe.close)
+  server.trackBackgroundJob?.(()=>safe.busy)
   server.middlewares.use('/api/forma-hair',async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('Content-Type','application/json')

@@ -10,6 +10,8 @@ Include the steps, expected result, actual result, browser and operating system.
 
 ## Submit a change
 
+**Open pull requests against `dev`.** Start your branch from the latest [`dev`](https://github.com/azakhary/humanoit/tree/dev). On GitHub, set **base** to `dev` and check the diff before submitting. Maintainers use `main` for releases.
+
 1. Follow the [local setup](README.md#run-locally). Keep the change focused and add a regression test for a bug fix where practical.
 2. Run `npm run test:public` for the checks that work without character packages. Tests that need optional files can skip. Run `npm test` with the local packs for the full suite. For a focused check, run a single file such as `node --test tests/app/licenses.test.mjs`.
 3. Describe what changed, how you tested it and any checks you couldn't run. For visible changes, include a screenshot if you have permission to share everything in it.
@@ -19,6 +21,10 @@ Include the steps, expected result, actual result, browser and operating system.
 - `npm run dev` starts the browser editor. The separate `npm run dev:backend` profile gives the editor direct access to local packages and provider settings. Keep it on loopback.
 - With the development server running, use `node scripts/qa/settings.mjs` to check Settings with mock credentials or `node scripts/qa/cloth-cache.mjs` to exercise Dynamic previews in an isolated Chrome profile.
 - `npm run build` writes to `dist/`. To host the editor with Companion, set `HUMANOIT_EDITOR_ORIGIN` to the exact HTTPS origin, run `npm run build:web` and serve only `output/web/`. See [build and verification](docs/companion.md#build-and-verify) and the [release checklist](docs/packages.md#release-review). [Railway publishing](docs/companion.md#railway-releases) is a separate maintainer task.
+
+## Share a preset or character
+
+You don't need to write code to add hands, feet, lower legs, accessories or a whole character. Export it from the editor as one JSON file and propose it with a pull request. Once merged, it ships with the next release of the editor. See the [community preset guide](community/README.md).
 
 ## Code and assets
 

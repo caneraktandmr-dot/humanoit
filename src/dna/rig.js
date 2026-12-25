@@ -1,7 +1,7 @@
+import {controlFrame} from '../character/body-tree.js'
 import {Quaternion, Euler, Vector3, Matrix4} from 'three'
 import {balanceShoulders} from '../posing/shoulders.js'
-import {gunzipSync} from 'fflate'
-import {count,packed} from '../posing/solver-data.js'
+import {count,rows as poseRows,columns,basis} from '../posing/solver-data.js'
 import {Reader,Writer,requireDNA,equalBytes} from './format.js'
 
 const radians=Math.PI/180
@@ -15,7 +15,7 @@ const definitionSize=6*(4+boneCount*4)
 // same zero blend-shape and animated-map channels. Write the latter so a
 // native read and rewrite reproduces every byte of the assembled file.
 const cache=new WeakMap()
-function nativePrefix(prefix){
+export function nativePrefix(prefix){
   if(cache.has(prefix))return cache.get(prefix)
   const r=new Reader(prefix)
   r.take(r.u32()*2)
@@ -41,7 +41,7 @@ export function writeDefinition(body,m,prefix){
   const joints=m.restJoints,rotations=m.restRotations
   requireDNA(joints?.length===t.length&&rotations?.length===4*boneCount,'Missing neutral skeleton.')
   for(let i=0;i<boneCount;i++){
-    const j=body.parents[i]
+    const j=controlFrame(body,i)
     p.fromArray(joints,3*i)
     q.fromArray(rotations,4*i)
     requireDNA(p.length()<=20&&Math.abs(q.lengthSq()-1)<.01,'Invalid bind transform for joint '+i+'.')
@@ -67,7 +67,7 @@ export function writeDefinition(body,m,prefix){
 export function readDefinition(body,data,archive,fixed){
   const prefix=data.subarray(0,data.length-definitionSize)
   const matches=field=>equalBytes(prefix,field)||equalBytes(prefix,nativePrefix(field))
-  const variant=fixed||matches(archive.combinedDef)?'combined':matches(archive.bodyDef)?'body':null
+  const variant=archive.checkedVariant??(fixed||matches(archive.combinedDef)?'combined':matches(archive.bodyDef)?'body':null)
   requireDNA(variant,'Expected the matching 342-joint MetaHuman body hierarchy and mesh definitions.')
   const r=new Reader(data.subarray(prefix.length))
   const t=r.xyz(boneCount,1000),e=r.xyz(boneCount,1e4)
@@ -76,7 +76,7 @@ export function readDefinition(body,data,archive,fixed){
   const q=new Quaternion(),parent=new Quaternion(),xyz=new Euler(0,0,0,'ZYX'),p=new Vector3()
   const fullPrecision=new Float64Array(boneCount*4),world=new Float64Array(t.length)
   for(let i=0;i<boneCount;i++){
-    const j=body.parents[i]
+    const j=controlFrame(body,i)
     q.setFromEuler(xyz.set(e[i*3]*radians,e[i*3+1]*radians,e[i*3+2]*radians,'ZYX'))
     p.fromArray(t,i*3).multiplyScalar(.01)
     if(j>=0){
@@ -101,10 +101,7 @@ export function readDefinition(body,data,archive,fixed){
 // metres and radians. Native joint groups store centimetres and degrees.
 let map
 function buildMap(){
-  const bytes=gunzipSync(Uint8Array.from(atob(packed),x=>x.charCodeAt(0)))
-  const rows=new Uint16Array(bytes.buffer,bytes.byteOffset,count)
-  const cols=new Uint16Array(bytes.buffer,bytes.byteOffset+2*count,count)
-  const coefficients=new Float32Array(bytes.buffer,bytes.byteOffset+4*count,16*count)
+  const rows=poseRows,cols=columns,coefficients=basis
   const slots=new Int32Array(342*9*215).fill(-1)
   for(let k=0;k<count;k++)slots[rows[k]*215+cols[k]]=k*16
   return {slots,coefficients,rows,cols}

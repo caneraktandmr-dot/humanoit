@@ -1,3 +1,7 @@
+import {performanceSettings} from '../head/performance.js'
+import {footMotionInputs} from './foot-material.js'
+import {motionPadInputs} from '../dynamics/plantar.js'
+import {motionLegInputs} from '../extremities/lower-leg.js'
 import {motionToeInputs} from '../dynamics/air-toes.js'
 import {surfaceFamily,isPullover} from '../clothing/definitions.js'
 import {packVersion} from '../platform/host.js'
@@ -22,6 +26,24 @@ export function previewOutfit({look,wardrobe},fits=[]){
   return {items,cuff}
 }
 
+// Without a body track the solver starts from the editor pose, including
+// a preloaded sole and an already folded knee. It needs the same undo
+// data as the editor. Never send these buffers with a moving track.
+export function setPreviewTake(input,model,take){
+  input.take=take
+  if(take.motion||take.voice||take.bytes)return
+  const m=input.model
+  if(model.seated)m.seated=true
+  if(model.footPressure)m.footPressure=model.footPressure
+  if(!take.physics)return
+  // The planted pose has already settled its springs. In flight,
+  // relaxation must leave manually keyed joints alone.
+  if(model.springPose)m.springPose=model.springPose
+  if(m.digits?.left?.relax||m.digits?.right?.relax)m.poseEuler=model.poseEuler
+  if(model.plantarRest)m.plantarRest=model.plantarRest
+  if(model.kneeFold)m.kneeFold=model.kneeFold
+}
+
 // Transfer only fitted data. In particular, don't clone the large shared
 // archive buffers behind the face layout, skin tables and template indices.
 export function previewInput(ctx,template,faceOnly=false){
@@ -30,35 +52,46 @@ export function previewInput(ctx,template,faceOnly=false){
   const regions={}
   for(const k of ['thigh','calf','gluteus','bicep','forearm','hand','arms'])regions[k]=root.regions[k]
   const body={jointNames,parents:parents.slice(),topology,anchor,triangles,engine,regions}
+  if(root.segmentDrivers)body.segmentDrivers={...root.segmentDrivers}
+  // Digit smoothing uses only the local edge changes. The import chart
+  // and all of its material rows stay on the editor thread.
+  if(root.edgeRotations)body.edgeRotations=root.edgeRotations
   const {positions,joints,rotations,values,skin,restPositions,restJoints,restRotations}=m
   const {globals,headProjection,attachmentTransform,breastCages,gluteCages}=m.rest
   const {anchor:face,raw,teeth,eyeLeft,eyeRight,lashes}=m.head
   const head={anchor:face,raw,teeth,eyeLeft,eyeRight,lashes,brows:m.head.brows,lashStyle:m.head.lashStyle,scale:m.head.scale}
   const rest={positions:restPositions,joints:restJoints,rotations:restRotations,globals,headProjection,attachmentTransform,breastCages,gluteCages,head}
+  // The outer skin does not encode the muscle/cover split or junctions.
+  // Carry the fitted layers to the worker so the baked response matches.
+  if(m.rest.calfOffsets){
+    const {calfOffsets,calfPadding,calfCore,calfSkeleton}=m.rest
+    Object.assign(rest,{calfOffsets,calfPadding,calfCore,calfSkeleton})
+  }
   // The cutter measures the waist in the fitting pose. Without the tape
   // it falls back to a generic height and rescales the entire garment.
   const model={positions,joints,rotations,values,skin,restPositions,restJoints,restRotations,rest,head,
     stature:m.stature,samples:{4:m.samples?.[4]}}
   const {correctives,detail,custom,dynamics}=s
-  const state={correctives,detail,custom,dynamics,head:s.head}
+  const state={correctives,detail,custom,dynamics,head:performanceSettings(s)}
   if(packVersion)state.packVersion=packVersion
   if(template==='Take'){
     model.skinMatrices=m.skinMatrices
     model.normals=m.normals
-    // The state participates in the persistent body key. Only opt-in takes
-    // depend on rest targets and toe locks. Standing loops stay reusable.
-    const digits=motionToeInputs(s.digits)
-    if(digits)state.digits=model.digits=digits
   }
-  if(template==='Sitting'){
+  if(template==='Sitting'||template==='Footsie'){
     // The foot solver needs the neutral DNA axes and the reference weights.
     // Slice the tables because they can share an entire archive buffer.
     for(const k of ['offsets','jointIds','weights'])body[k]=root[k].slice()
-    state.digits=s.digits
+    state.digits=template==='Footsie'?footMotionInputs(s.digits):s.digits
     model.seated=!!m.seated
-    model.digits=s.digits
+    model.digits=state.digits
+  }else{
+    // Include only active physical controls in the persistent bake key.
+    const pads=motionPadInputs(s.digits,motionToeInputs(s.digits,template!=='Take'))
+    const digits=motionLegInputs(s.digits,pads)
+    if(digits)state.digits=model.digits=digits
   }
-  const fit=root.head.previewState(s.head)
+  const fit=root.head.previewState(state.head)
   if(faceOnly)return {model,state,fit}
   // The retargeter builds its source skeleton from these two small arrays.
   body.jointBase=root.jointBase.slice()

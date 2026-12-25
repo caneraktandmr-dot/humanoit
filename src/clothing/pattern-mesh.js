@@ -1,6 +1,11 @@
 import {ShapeUtils,Vector2} from 'three'
+import {bindTacks,edgeSample} from './pattern-tacks.js'
 import {pleatedMesh} from './pattern-pleats.js'
-import {sampleEdge,edgeLength,validatePattern} from './pattern.js'
+import {gatherSeams} from './pattern-gathers.js'
+import {joinSleeves} from './pattern-sleeve.js'
+import {finishTrousers} from './trousers.js'
+import {seamTable} from './pattern-weld.js'
+import {arcSamples,sampleEdge,edgeLength,panelSpacing,seamIntervals,validatePattern} from './pattern.js'
 import {arrangement,attachAnchors} from './pattern-fit.js'
 
 const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x)
@@ -13,45 +18,52 @@ function limit(){throw new Error('Pattern too dense for live preview. Increase p
 
 // Build common span samples before triangulation. A pair of unequal edges
 // gets the same number of stitches, including at both ends of a partial join.
-function boundaries(pattern,spacing){
-  const refs=new Map(),pairs=[]
+function boundaries(pattern){
+  const refs=new Map(),pairs=[],gathers=[]
   for(const panel of pattern.panels){
     const edges=panel.points.map((_,edge)=>({panel,edge,marks:new Map([[0,-1],[steps,-1]]),spans:[]}))
     refs.set(panel.id,edges)
   }
   const span=s=>{
     const edge=refs.get(s.panel)[s.edge],l=s.start??0,r=s.end??1
-    const len=edgeLength(edge.panel,edge.edge,l,r)
     edge.spans.push([Math.min(l,r),Math.max(l,r)])
-    return {edge,len,l,r}
+    return {edge,l,r}
   }
   const add=(part,f)=>{
     const {edge,l,r}=part,t=mark(l+(r-l)*f)
     edge.marks.set(t,-1)
     return {edge,t}
   }
-  for(const seam of pattern.seams){
-    const a=span(seam.a),b=span(seam.b),n=Math.max(1,Math.round(Math.max(a.len,b.len)/spacing))
-    if(n+pairs.length>24000)limit()
-    for(let k=0;k<=n;k++)pairs.push([add(a,k/n),add(b,k/n),seam])
+  for(const [index,seam] of pattern.seams.entries()){
+    const a=span(seam.a),b=span(seam.b),n=seamIntervals(pattern,seam,a.edge.panel,b.edge.panel)
+    if(n+1+pairs.length>24000)limit()
+    const eased=seam.ease&&seam.strength!==0
+    if(eased)gathers.push({ease:seam.ease,start:pairs.length,n})
+    const af=eased?arcSamples(a.edge.panel,seam.a):null,bf=eased?arcSamples(b.edge.panel,seam.b):null
+    for(let k=0;k<=n;k++)pairs.push([add(a,af?af.at(k/n):k/n),add(b,bf?bf.at(k/n):k/n),index])
   }
+  let total=0
   for(const edges of refs.values())for(const e of edges){
-    const len=edgeLength(e.panel,e.edge)
+    const len=edgeLength(e.panel,e.edge),spacing=panelSpacing(pattern,e.panel)
     const intervals=[0,1,...e.spans.flat()].sort((a,b)=>a-b)
     for(let i=1;i<intervals.length;i++){
       const l=intervals[i-1],r=intervals[i]
       if(r===l||e.spans.some(([a,b])=>a<=l&&b>=r))continue
       const n=Math.max(1,Math.round((r-l)*len/spacing))
+      if(n>10000)limit()
       for(let k=1;k<n;k++)e.marks.set(mark(l+(r-l)*k/n),-1)
     }
+    // Each terminal mark is shared with the start of the next edge.
+    total+=e.marks.size-1
+    if(total>64000)limit()
   }
-  return {refs,pairs}
+  return {refs,pairs,gathers}
 }
 
 // Ear clipping provides an initial constrained triangulation of arbitrary
 // concave outlines. Insert triangular lattice points, legalizing only interior
 // edges. A boundary half-edge has no reverse and can never be flipped.
-function triangulate(points,spacing,pins){
+function triangulate(points,spacing,pins,marks,press){
   const boundary=points.length
   if(boundary>10000)limit()
   const half=new Map()
@@ -147,12 +159,14 @@ function triangulate(points,spacing,pins){
     return -1
   }
   const ids=[]
-  for(const pin of pins){
+  const attachments=pins.concat(marks)
+  for(const pin of attachments){
     let nearest=-1,best=(spacing*.18)**2
     for(let i=0;i<points.length;i++){
       const d=(pin.x-points[i].x)**2+(pin.y-points[i].y)**2
       if(d<best){nearest=i;best=d}
     }
+    if(nearest<0&&ids.length>=pins.length)nearest=edgeSample(points,boundary,pin,spacing)
     if(nearest<0)nearest=place(pin)
     if(nearest<0){
       for(let i=0;i<boundary;i++){
@@ -166,23 +180,54 @@ function triangulate(points,spacing,pins){
   const x0=Math.min(...x),x1=Math.max(...x),y0=Math.min(...y),y1=Math.max(...y)
   if((x1-x0)*(y1-y0)>spacing*spacing*40000)limit()
   const minD=(spacing*.56)**2
-  function clear(p){
-    let inside=false
-    for(let i=0,j=boundary-1;i<boundary;j=i++){
-      const a=points[i],b=points[j]
-      if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(b.x-a.x)*(p.y-a.y)/(b.y-a.y))inside=!inside
+  const reach=spacing*.56*(1+1e-9)+1e-9,size=Math.max(spacing,1e-6)
+  const nx=Math.max(1,Math.min(1024,Math.ceil((x1-x0)/size))),ny=Math.max(1,Math.min(1024,Math.ceil((y1-y0)/size)))
+  const sx=nx/((x1-x0)||1),sy=ny/((y1-y0)||1)
+  const column=x=>clamp(Math.floor((x-x0)*sx),0,nx-1),line=y=>clamp(Math.floor((y-y0)*sy),0,ny-1)
+  const near=Array.from({length:nx*ny},()=>[]),nearPins=Array.from({length:nx*ny},()=>[])
+  function bin(cells,id,lx,ly,hx,hy){
+    const i0=column(lx-reach),i1=column(hx+reach),j0=line(ly-reach),j1=line(hy+reach)
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)cells[j*nx+i].push(id)
+  }
+  for(let i=0,j=boundary-1;i<boundary;j=i++){
+    const a=points[i],b=points[j]
+    bin(near,i,Math.min(a.x,b.x),Math.min(a.y,b.y),Math.max(a.x,b.x),Math.max(a.y,b.y))
+  }
+  attachments.forEach((pin,k)=>bin(nearPins,k,pin.x,pin.y,pin.x,pin.y))
+  function clear(p,inside){
+    const cell=line(p.y)*nx+column(p.x)
+    for(const i of near[cell]){
+      const a=points[i],b=points[i?i-1:boundary-1]
       const dx=b.x-a.x,dy=b.y-a.y
       const t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1),0,1)
       if((a.x+dx*t-p.x)**2+(a.y+dy*t-p.y)**2<minD)return false
     }
-    for(const pin of pins)if((pin.x-p.x)**2+(pin.y-p.y)**2<minD)return false
+    for(const k of nearPins[cell]){
+      const pin=attachments[k]
+      if((pin.x-p.x)**2+(pin.y-p.y)**2<minD)return false
+    }
     return inside
   }
-  const dx=spacing,dy=spacing*Math.sqrt(.75)
+  const dx=spacing,dy=spacing*Math.sqrt(.75),crossings=[]
   for(let row=1;y0+row*dy<y1;row++){
+    const y=y0+row*dy
+    crossings.length=0
+    for(let i=0,j=boundary-1;i<boundary;j=i++){
+      const a=points[i],b=points[j]
+      if((a.y>y)!==(b.y>y))crossings.push(a.x+(b.x-a.x)*(y-a.y)/(b.y-a.y))
+    }
+    crossings.sort((a,b)=>a-b)
+    let passed=0
     for(let col=1;x0+col*dx<x1+dx;col++){
-      const p={x:x0+(col-.5*(row%2))*dx,y:y0+row*dy}
-      if(clear(p))place(p)
+      const p={x:x0+(col-.5*(row%2))*dx,y}
+      // Align a lattice column with the ironed grain line. Use a regular
+      // grid in its immediate vicinity so every hinge has two clean wings.
+      if(press!=null){
+        const col=Math.round((p.x-press)/dx)
+        if(Math.abs(col)<=1)p.x=press+col*dx
+      }
+      while(passed<crossings.length&&crossings[passed]<=p.x)passed++
+      if(clear(p,(crossings.length-passed)%2===1))place(p)
     }
   }
   const indices=[]
@@ -194,13 +239,28 @@ function triangulate(points,spacing,pins){
   return {indices,ids}
 }
 
+function hemBins(points,boundary){
+  let lo=Infinity,hi=-Infinity
+  for(let j=0;j<boundary;j++){lo=Math.min(lo,points[j].x);hi=Math.max(hi,points[j].x)}
+  const n=Math.max(1,Math.min(4096,boundary)),scale=n/((hi-lo)||1)
+  const bin=x=>clamp(Math.floor((x-lo)*scale),0,n-1)
+  const bins=Array.from({length:n},()=>[])
+  for(let j=0;j<boundary;j++){
+    const a=points[j],b=points[(j+1)%boundary]
+    for(let k=bin(Math.min(a.x,b.x));k<=bin(Math.max(a.x,b.x));k++)bins[k].push(j)
+  }
+  const none=[]
+  return x=>x<lo||x>hi?none:bins[bin(x)]
+}
+
 export function meshPattern(pattern,options={}){
   validatePattern(pattern)
   if(pattern.pleats&&pattern.kind==='skirt'&&pattern.panels.every(p=>p.points.length===6))return pleatedMesh(pattern,options)
-  const spacing=clamp(pattern.spacing||30,5,100)
-  const {refs,pairs}=boundaries(pattern,spacing),arrange=arrangement(pattern,options)
+  const {refs,pairs,gathers}=boundaries(pattern),arrange=arrangement(pattern,options)
+  const draft=[]
+  const tackPoints=(pattern.tacks??[]).flatMap(({a,b})=>[a,b]),vertices=new Map()
   const pinnedElastic=new Set()
-  const positions=[],rest=[],uv=[],indices=[],seams=[],pins=new Set(),elastic=[],groups=[],panelIds=[]
+  const positions=[],rest=[],uv=[],indices=[],pins=new Set(),elastic=[],groups=[],panelIds=[]
   for(const [index,panel] of pattern.panels.entries()){
     const offset=positions.length/3,points=[],edges=refs.get(panel.id)
     for(const edge of edges){
@@ -223,9 +283,13 @@ export function meshPattern(pattern,options={}){
       }
     }
     const boundary=points.length
-    const tri=triangulate(points,spacing,pattern.pins.filter(p=>p.panel===panel.id))
+    const pinned=pattern.pins.filter(p=>p.panel===panel.id),marks=tackPoints.filter(p=>p.panel===panel.id)
+    const crease=pattern.trousers?.press&&/^(front|back)(Left|Right)$/.test(panel.id)
+    const tri=triangulate(points,panelSpacing(pattern,panel),pinned,marks,crease?panel.layout?.x:null)
     if(points.length+offset>64000)limit()
-    for(const id of tri.ids)pins.add(offset+id)
+    if(gathers.length)draft.push(...points)
+    pinned.forEach((_,i)=>pins.add(offset+tri.ids[i]))
+    marks.forEach((p,i)=>vertices.set(p,offset+tri.ids[pinned.length+i]))
     const project=arrange(panel)
     // Keep the turned hem at v=0 even after removing pleats or adding a
     // point on the skirt. Measure against the tessellated outline so the
@@ -233,12 +297,13 @@ export function meshPattern(pattern,options={}){
     const skirt=pattern.kind==='skirt'
     const p0=project(points[0]),p1=project({x:points[0].x,y:points[0].y+1})
     const metres=Math.hypot(p1.u-p0.u,p1.v-p0.v)
+    const hems=skirt?hemBins(points,boundary):null
     for(const pt of points){
       const {x,y,z,u,v}=project(pt)
       positions.push(x,y,z);rest.push(u,v);panelIds.push(index)
       if(skirt){
         let hem=pt.y
-        for(let j=0;j<boundary;j++){
+        for(const j of hems(pt.x)){
           const a=points[j],b=points[(j+1)%boundary]
           if(pt.x<Math.min(a.x,b.x)||pt.x>Math.max(a.x,b.x))continue
           if(a.x===b.x)hem=Math.max(hem,a.y,b.y)
@@ -254,17 +319,15 @@ export function meshPattern(pattern,options={}){
       indices.push(a,back?b:c,back?c:b)
     }
   }
-  const seen=new Set()
-  for(const [a,b,s] of pairs){
-    const i=a.edge.marks.get(a.t),j=b.edge.marks.get(b.t)
-    const pair=key(Math.min(i,j),Math.max(i,j))
-    if(i===j||seen.has(pair))continue
-    seen.add(pair)
-    seams.push([i,j,{strength:s.strength??1,tear:s.tear}])
-  }
+  const {connect,seams,seamPairs}=seamTable(pattern)
+  for(const [a,b,index] of pairs)connect(index,a.edge.marks.get(a.t),b.edge.marks.get(b.t))
   const rest2d=Float32Array.from(rest)
   const mesh={positions:Float32Array.from(positions),rest2d,rest:rest2d,uv:Float32Array.from(uv),indices:Uint32Array.from(indices),
-    seams,pins:[...pins],pinnedElastic,elastic,panelIds:Uint16Array.from(panelIds),groups}
+    seams,seamPairs,pins:[...pins],pinnedElastic,elastic,panelIds:Uint16Array.from(panelIds),groups}
+  joinSleeves(pattern,mesh)
+  bindTacks(pattern,mesh,vertices)
+  if(gathers.length)gatherSeams(mesh,draft,pairs,gathers)
+  if(pattern.trousers&&options.frame?.joints&&options.body)finishTrousers(mesh,pattern,options)
   mesh.anchors=attachAnchors(mesh,options.body,options.frame)
   return mesh
 }
