@@ -20,16 +20,29 @@ import {
 import {
   applyExtractedPalette,
   applyLineupItem,
+  applyRecipe,
   applySnapshot,
+  buildShareBundle,
+  captureLineupPreviews,
   captureSnapshot,
   compareSnapshots,
+  deleteRecipe,
   exportCharacterCard,
   extractPaletteFromFile,
   generateLineup,
   getSnapshots,
   importCharacterCard,
-  importFormaReference
+  importFormaReference,
+  listRecipes,
+  saveRecipe
 } from './studio-extensions.js'
+import {
+  generateCharacterReply,
+  loadLlmConfig,
+  saveLlmConfig,
+  speakReply,
+  stopSpeaking
+} from './character-chat.js'
 import {applyUiLocale} from './locale-tr.js'
 import {applyCharacterPrompt} from './prompt-sculpt.js'
 import {attr,button,div,download,h,info,span} from './ui.js'
@@ -39,6 +52,8 @@ const EXTRA_LABELS={
     compare:'A/B Kıyas',
     image:'Görselden',
     lineup:'Lineup',
+    recipes:'Tarifler',
+    chat:'Konuştur',
     bridge:'Köprü & Kart',
     saveA:'A olarak kaydet',
     saveB:'B olarak kaydet',
@@ -48,16 +63,31 @@ const EXTRA_LABELS={
     imageHint:'Bir portre veya referans görsel yükle; baskın ten, saç, göz ve dudak renkleri çıkarılıp güvenle uygulanır.',
     pickImage:'Görsel seç',
     applyPalette:'Renkleri uygula',
-    lineupHint:'Aynı karakterden 3 farklı sürüm oluştur; önizleme puanlarına göre beğendiğini tek tıkla uygula.',
+    lineupHint:'Aynı karakterden 3 farklı sürüm oluştur; istersen 3D Önizle ile her birinin gerçek sahne karesini çek.',
     rebuildLineup:'Yeniden üret',
+    renderLineup:'3D Önizle',
     applyBtn:'Uygula',
+    recipesHint:'Sık kullandığın prompt tariflerini isim vererek sakla ve tek tıkla geri çağır.',
+    recipeName:'Tarif adı',
+    recipePrompt:'Prompt metni',
+    recipeSave:'Tarifi kaydet',
+    noRecipes:'Henüz kayıtlı tarif yok.',
+    chatHint:'Karakterinle sohbet et; sesli yanıt ve canlı yüz mimiği otomatik tetiklenir. İstersen kendi OpenAI-uyumlu LLM adresini (ör. Ollama / OpenAI) bağlayabilirsin.',
+    chatPlaceholder:'Karaktere bir şey yaz…',
+    chatSend:'Gönder & Konuştur',
+    chatStop:'Durdur',
+    llmEndpoint:'LLM Endpoint (isteğe bağlı)',
+    llmModel:'Model',
+    llmKey:'API Anahtarı (yerel)',
+    llmSave:'Ayarları kaydet',
     formaTitle:'Forma → Humanoit JSON köprüsü',
     formaHint:'Forma referans JSON’unu yapıştır veya dosya seç; poz, ışık, kamera açısı ve etiketler otomatik aktarılır.',
     formaApply:'Forma JSON aktar',
-    cardTitle:'Karakter Kartı JSON dışa / içe aktarma',
-    cardHint:'İsim, notlar, bağlantılar, ortam, görsel dil ve tüm karakter değerlerini tek .json dosyası olarak paylaş.',
+    cardTitle:'Karakter Kartı & Paylaşım Paketi',
+    cardHint:'İsim, notlar, bağlantılar, ortam, görsel dil ve tüm karakter değerlerini .json kartı veya .zip paylaşım paketi (JSON + CSV + PNG) olarak indir.',
     cardExport:'Kartı indir (.json)',
     cardImport:'Kart içe aktar (.json)',
+    bundleExport:'Paylaşım paketi (.zip)',
     uiLocale:'Ana editör menü dili',
     uiTr:'Türkçe menü',
     uiEn:'English menu'
@@ -66,6 +96,8 @@ const EXTRA_LABELS={
     compare:'A/B Compare',
     image:'From Image',
     lineup:'Lineup',
+    recipes:'Recipes',
+    chat:'Talk (LLM)',
     bridge:'Bridge & Card',
     saveA:'Save to A',
     saveB:'Save to B',
@@ -75,23 +107,38 @@ const EXTRA_LABELS={
     imageHint:'Upload a portrait or reference image to extract dominant skin, hair, eye, and lip tones safely.',
     pickImage:'Choose image',
     applyPalette:'Apply palette',
-    lineupHint:'Generate 3 variations of the current character with harmony scores and apply your favorite.',
+    lineupHint:'Generate 3 variations of the current character; click 3D Preview to capture real rendered thumbnails.',
     rebuildLineup:'Regenerate',
+    renderLineup:'3D Preview',
     applyBtn:'Apply',
+    recipesHint:'Save your favorite prompts as named recipes and reuse them in one click.',
+    recipeName:'Recipe name',
+    recipePrompt:'Prompt text',
+    recipeSave:'Save recipe',
+    noRecipes:'No saved recipes yet.',
+    chatHint:'Chat with your character with spoken voice and live lip motion. Optionally connect any OpenAI-compatible LLM endpoint (e.g. Ollama / OpenAI).',
+    chatPlaceholder:'Say something to your character…',
+    chatSend:'Send & Speak',
+    chatStop:'Stop',
+    llmEndpoint:'LLM Endpoint (optional)',
+    llmModel:'Model',
+    llmKey:'API Key (local)',
+    llmSave:'Save settings',
     formaTitle:'Forma → Humanoit JSON bridge',
     formaHint:'Paste a Forma reference JSON or choose a file to apply pose, lighting, angle, and tags.',
     formaApply:'Import Forma JSON',
-    cardTitle:'Character Card JSON export / import',
-    cardHint:'Share name, notes, connections, scene, visuals, and full character values as one portable .json file.',
+    cardTitle:'Character Card & Share Bundle',
+    cardHint:'Download as a portable .json card or full .zip share bundle (JSON + measurements CSV + preview PNG).',
     cardExport:'Download card (.json)',
     cardImport:'Import card (.json)',
+    bundleExport:'Share bundle (.zip)',
     uiLocale:'Main editor menu language',
     uiTr:'Turkish menu',
     uiEn:'English menu'
   }
 }
 
-const tabOrder=['profile','harmony','compare','image','lineup','connections','visual','interact','culture','bridge']
+const tabOrder=['profile','harmony','compare','image','lineup','recipes','chat','connections','visual','interact','culture','bridge']
 
 export function openStudioDialog(ctx,initialTab='profile'){
   document.querySelector('.studio-suite-backdrop')?.remove()
@@ -99,6 +146,7 @@ export function openStudioDialog(ctx,initialTab='profile'){
   let notice=''
   let lastPalette=null
   let lineupItems=null
+  const chatHistory=[]
 
   const backdrop=div('prompt-sculpt-backdrop studio-suite-backdrop')
   const card=attr(div('prompt-sculpt-card studio-suite-card'),{
@@ -106,7 +154,7 @@ export function openStudioDialog(ctx,initialTab='profile'){
     'aria-modal':'true',
     'aria-label':'Character Studio'
   })
-  const close=()=>{backdrop.remove();window.removeEventListener('keydown',onKey)}
+  const close=()=>{stopSpeaking(ctx);backdrop.remove();window.removeEventListener('keydown',onKey)}
   backdrop.onclick=e=>{if(e.target===backdrop)close()}
   const onKey=e=>{if(e.key==='Escape')close()}
   window.addEventListener('keydown',onKey)
@@ -258,8 +306,19 @@ export function openStudioDialog(ctx,initialTab='profile'){
 
   function renderLineup(copy,ext){
     if(!lineupItems)lineupItems=generateLineup(ctx)
+    const previewBtn=button(ext.renderLineup,async()=>{
+      previewBtn.disabled=true
+      try{
+        lineupItems=await captureLineupPreviews(ctx,lineupItems)
+        flash(`${copy.applied}: ${ext.renderLineup}`)
+        render()
+      }catch(e){flash(e.message)}
+      finally{previewBtn.disabled=false}
+    },'Camera','primary small')
+
     const grid=div('studio-card-grid',...lineupItems.map(item=>{
-      const cardEl=div('studio-choice studio-lineup-card',
+      const cardChildren=[
+        ...(item.thumb?[attr(h('img','studio-lineup-thumb'),{src:item.thumb,alt:item.title})]:[]),
         div('studio-choice-title',`${item.title} · ${item.harmony}/100`),
         div('studio-choice-note',item.summary),
         div('studio-mini-swatches',...item.swatches.map(hex=>attr(div('studio-mini-dot'),{style:`background:${hex}`}))),
@@ -268,13 +327,99 @@ export function openStudioDialog(ctx,initialTab='profile'){
           flash(`${copy.applied}: ${item.title}`)
           render()
         },'Sparkles','primary small')
-      )
-      return cardEl
+      ]
+      return div('studio-choice studio-lineup-card',...cardChildren)
     }))
     return div('studio-section',
       info(ext.lineupHint),
-      div('studio-actions',button(ext.rebuildLineup,()=>{lineupItems=generateLineup(ctx);render()},'RotateCcw','secondary small')),
+      div('studio-actions',button(ext.rebuildLineup,()=>{lineupItems=generateLineup(ctx);render()},'RotateCcw','secondary small'),previewBtn),
       grid
+    )
+  }
+
+  function renderRecipes(copy,ext){
+    const nameInput=attr(h('input','studio-input'),{type:'text',placeholder:ext.recipeName})
+    const promptInput=attr(h('textarea','prompt-sculpt-input studio-notes'),{rows:2,placeholder:ext.recipePrompt})
+    const list=listRecipes()
+    const saveBtn=button(ext.recipeSave,()=>{
+      try{
+        saveRecipe(nameInput.value,promptInput.value)
+        nameInput.value='';promptInput.value=''
+        flash(copy.applied)
+        render()
+      }catch(e){flash(e.message)}
+    },'Save','primary small')
+
+    const items=list.length
+      ?div('studio-list',...list.map(r=>
+          div('studio-link-row',
+            div('studio-recipe-meta',span('studio-choice-title',r.name),div('studio-choice-note',r.prompt)),
+            div('studio-actions',
+              button(ext.applyBtn,async()=>{
+                const res=await applyRecipe(ctx,r)
+                flash(res.message)
+              },'Sparkles','secondary small'),
+              button(copy.remove,()=>{deleteRecipe(r.id);render()},'','link small')
+            )
+          )
+        ))
+      :info(ext.noRecipes)
+
+    return div('studio-section',
+      info(ext.recipesHint),
+      div('studio-row',
+        div('studio-field',span('studio-label',ext.recipeName),nameInput),
+        div('studio-field',span('studio-label',ext.recipePrompt),promptInput)
+      ),
+      div('studio-actions',saveBtn),
+      items
+    )
+  }
+
+  function renderChat(copy,ext,lang){
+    const cfg=loadLlmConfig()
+    const endpointInput=attr(h('input','studio-input'),{type:'text',value:cfg.endpoint||'',placeholder:'http://localhost:11434/v1/chat/completions'})
+    const modelInput=attr(h('input','studio-input'),{type:'text',value:cfg.model||'gpt-4o-mini',placeholder:'gpt-4o-mini'})
+    const keyInput=attr(h('input','studio-input'),{type:'password',value:cfg.apiKey||'',placeholder:'sk-… (opsiyonel)'})
+    const log=div('studio-chat-log',...chatHistory.map(m=>
+      div('studio-chat-bubble '+(m.role==='assistant'?'bot':'user'),m.text)
+    ))
+    const msgInput=attr(h('textarea','prompt-sculpt-input studio-notes'),{rows:2,placeholder:ext.chatPlaceholder})
+
+    const sendBtn=button(ext.chatSend,async()=>{
+      const text=msgInput.value.trim()
+      if(!text){msgInput.focus();return}
+      sendBtn.disabled=true
+      msgInput.value=''
+      chatHistory.push({role:'user',text})
+      try{
+        const {reply,source}=await generateCharacterReply(ctx,text,chatHistory)
+        if(reply){
+          chatHistory.push({role:'assistant',text:reply})
+          speakReply(ctx,reply,{lang})
+          flash(source==='llm'?'LLM yanıtı seslendiriliyor…':'Yerel karakter yanıtı seslendiriliyor…')
+        }
+        render()
+      }catch(e){flash(e.message)}
+      finally{sendBtn.disabled=false}
+    },'Sparkles','primary small')
+
+    return div('studio-section',
+      info(ext.chatHint),
+      div('studio-chat-cfg',
+        div('studio-field',span('studio-label',ext.llmEndpoint),endpointInput),
+        div('studio-field',span('studio-label',ext.llmModel),modelInput),
+        div('studio-field',span('studio-label',ext.llmKey),keyInput)
+      ),
+      div('studio-actions',
+        button(ext.llmSave,()=>{
+          saveLlmConfig({endpoint:endpointInput.value.trim(),model:modelInput.value.trim()||'gpt-4o-mini',apiKey:keyInput.value.trim()})
+          flash(`${copy.applied}: LLM`)
+        },'Save','secondary small')
+      ),
+      log,
+      msgInput,
+      div('studio-actions',sendBtn,button(ext.chatStop,()=>{stopSpeaking(ctx);flash('Durduruldu')},'','secondary small'))
     )
   }
 
@@ -427,7 +572,14 @@ export function openStudioDialog(ctx,initialTab='profile'){
           download(JSON.stringify(data,null,2),`${slug}-card.json`,'application/json')
           flash(`${copy.applied}: ${slug}-card.json`)
         },'Download','secondary small'),
-        button(ext.cardImport,()=>cardFile.click(),'Upload','secondary small')
+        button(ext.cardImport,()=>cardFile.click(),'Upload','secondary small'),
+        button(ext.bundleExport,async()=>{
+          try{
+            const bundle=await buildShareBundle(ctx)
+            download(bundle.bytes,bundle.filename,'application/zip')
+            flash(`${copy.applied}: ${bundle.filename} (${bundle.included.join(', ')})`)
+          }catch(e){flash(e.message)}
+        },'Download','primary small')
       )
     )
   }
@@ -450,6 +602,8 @@ export function openStudioDialog(ctx,initialTab='profile'){
       :activeTab==='compare'?renderCompare(copy,ext)
       :activeTab==='image'?renderImage(copy,ext)
       :activeTab==='lineup'?renderLineup(copy,ext)
+      :activeTab==='recipes'?renderRecipes(copy,ext)
+      :activeTab==='chat'?renderChat(copy,ext,lang)
       :activeTab==='connections'?renderConnections(copy,profile,lang)
       :activeTab==='visual'?renderVisual(copy,profile,lang)
       :activeTab==='interact'?renderInteract(copy,profile,lang)

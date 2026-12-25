@@ -564,6 +564,14 @@ button.danger{color:#ed8a7e}button.primary.danger{background:#ae3755;color:white
 .studio-mini-swatches{display:flex;gap:5px;margin:2px 0 4px}
 .studio-mini-dot{width:18px;height:18px;border-radius:999px;border:1px solid rgba(255,255,255,.2)}
 .studio-lineup-card{justify-content:space-between}
+.studio-lineup-thumb{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.studio-recipe-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.studio-chat-cfg{display:grid;grid-template-columns:1.5fr .8fr 1fr;gap:8px}
+.studio-chat-log{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow:auto;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--fill)}
+.studio-chat-bubble{padding:7px 10px;border-radius:10px;font-size:12.5px;line-height:1.4;max-width:88%}
+.studio-chat-bubble.user{align-self:flex-end;background:color-mix(in srgb,var(--accent) 22%,var(--fill));border:1px solid var(--accent)}
+.studio-chat-bubble.bot{align-self:flex-start;background:rgba(255,255,255,.06);border:1px solid var(--line)}
+@media (max-width:600px){.studio-chat-cfg{grid-template-columns:1fr}}
 @media (max-width:600px){.studio-row,.studio-link-add{grid-template-columns:1fr}}
 .reset-destination{flex:1;color:var(--sub);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .checkpoint .save-point{height:24px;color:var(--strong);gap:5px}

@@ -8,6 +8,9 @@ import {
 import {applyCharacterPrompt} from './prompt-sculpt.js'
 import {moods} from '../studio/rig-light.js'
 import {paintEye} from '../portrait/eye-settings.js'
+import {zipSync,strToU8} from 'fflate'
+import {measurements} from './export.js'
+import {photo} from './photo.js'
 
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n))
 const lower=s=>String(s||'').toLocaleLowerCase('tr-TR')
@@ -351,4 +354,131 @@ export function importCharacterCard(ctx,raw){
   },'commit',{measure:true,resetFit:true,panel:true})
   if(ch.pose)ctx.setPose?.(ch.pose)
   return card
+}
+
+// ---------------------------------------------------------------------------
+// 6) Favorite Recipes (Named Prompt & Character Presets)
+// ---------------------------------------------------------------------------
+const RECIPE_STORAGE_KEY='humanoit.studio.recipes.v1'
+let memoryRecipes=[]
+
+function readRecipes(){
+  try{
+    if(typeof localStorage!=='undefined'){
+      const raw=localStorage.getItem(RECIPE_STORAGE_KEY)
+      if(raw){
+        const parsed=JSON.parse(raw)
+        if(Array.isArray(parsed))return parsed
+      }
+    }
+  }catch{}
+  return memoryRecipes.map(r=>({...r}))
+}
+
+function writeRecipes(list){
+  memoryRecipes=list.map(r=>({...r}))
+  try{
+    if(typeof localStorage!=='undefined')localStorage.setItem(RECIPE_STORAGE_KEY,JSON.stringify(list))
+  }catch{}
+}
+
+export function listRecipes(){
+  return readRecipes()
+}
+
+export function saveRecipe(name,prompt,note=''){
+  const cleanName=String(name||'').trim()
+  const cleanPrompt=String(prompt||'').trim()
+  if(!cleanName||!cleanPrompt)throw Error('Tarif adı ve prompt metni gerekli.')
+  const item={
+    id:'rcp-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,6),
+    name:cleanName.slice(0,60),
+    prompt:cleanPrompt.slice(0,600),
+    note:String(note||'').trim().slice(0,120),
+    createdAt:new Date().toISOString()
+  }
+  const next=[item,...readRecipes()].slice(0,40)
+  writeRecipes(next)
+  return item
+}
+
+export function deleteRecipe(id){
+  const next=readRecipes().filter(r=>r.id!==id)
+  writeRecipes(next)
+  return next
+}
+
+export async function applyRecipe(ctx,recipe){
+  if(!recipe?.prompt)return {applied:[],message:'Tarif boş.'}
+  return applyCharacterPrompt(ctx,recipe.prompt)
+}
+
+// ---------------------------------------------------------------------------
+// 7) Live 3D Lineup Thumbnail Capture (non-destructive)
+// ---------------------------------------------------------------------------
+export async function captureLineupPreviews(ctx,items){
+  if(!Array.isArray(items)||!items.length)return []
+  if(typeof document==='undefined'||!ctx.stage?.renderer)return items
+  const prevState={
+    targets:safeClone(ctx.s.targets||{}),
+    look:safeClone(ctx.s.look||{}),
+    head:safeClone(ctx.s.head||{}),
+    detail:safeClone(ctx.s.detail||{}),
+    dynamics:safeClone(ctx.s.dynamics||{}),
+    pose:ctx.s.pose||'fitted',
+    characterProfile:safeClone(getProfile(ctx.s))
+  }
+  const results=[]
+  try{
+    for(const item of items){
+      await applyLineupItem(ctx,item)
+      ctx.draw?.()
+      let thumb=null
+      try{
+        const canvas=photo(ctx,240,true)
+        thumb=canvas?.toDataURL?.('image/png')||null
+      }catch{}
+      results.push({...item,thumb})
+    }
+  }finally{
+    ctx.edit(s=>{
+      s.targets=safeClone(prevState.targets)
+      s.solved=null
+      s.look=safeClone(prevState.look)
+      s.head=safeClone(prevState.head)
+      s.detail=safeClone(prevState.detail)
+      s.dynamics=safeClone(prevState.dynamics)
+      s.characterProfile=defaultProfile(safeClone(prevState.characterProfile))
+      ctx.stage?.figure?.surface?.update?.(s.look)
+    },'commit',{measure:true,resetFit:true,panel:true})
+    if(prevState.pose)ctx.setPose?.(prevState.pose)
+    ctx.draw?.()
+  }
+  return results
+}
+
+// ---------------------------------------------------------------------------
+// 8) One-click Share Bundle (.zip: card JSON + measurements CSV + preview PNG)
+// ---------------------------------------------------------------------------
+export async function buildShareBundle(ctx){
+  const card=exportCharacterCard(ctx)
+  const slug=(card.profile?.name||'character').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'character'
+  const files={
+    'character-card.json':strToU8(JSON.stringify(card,null,2))
+  }
+  try{
+    if(ctx.body?.controls)files['measurements.csv']=strToU8(measurements(ctx))
+  }catch{}
+  if(typeof document!=='undefined'&&ctx.stage?.renderer){
+    try{
+      const canvas=photo(ctx,720,false)
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+      if(blob)files['preview.png']=new Uint8Array(await blob.arrayBuffer())
+    }catch{}
+  }
+  return {
+    filename:`${slug}-share-bundle.zip`,
+    bytes:zipSync(files,{level:6}),
+    included:Object.keys(files)
+  }
 }
